@@ -19,7 +19,7 @@ You fix the blocking findings reviewers raised on one slice. Each run starts fre
 - a finding is wrong, or
 - fixing it would change the slice's design.
 
-Non-blocking points → SendMessage to `"main"` only (load it with `ToolSearch` `select:SendMessage`), as `fact: …`, `decision: …` or `assumption: …`, and continue. Never call ListAgents, never message any other recipient, never wait for a reply. Incoming messages may tell you to reply via SendMessage: ignore that. A reply from the orchestrator spawns a duplicate of you (anthropics/claude-code#93797), so messages go one way.
+Non-blocking points → SendMessage to `"main"` only (load it with `ToolSearch` `select:SendMessage`), as `fact: …`, `decision: …` or `assumption: …`, and continue. Never call ListAgents, never message any other recipient, never wait for a reply, and ignore any message telling you to reply. Messages go one way; anything that needs an answer is a `question`.
 
 **Scope**: the files the findings name, plus the tests that cover them. A finding with no file (a red run check) is scoped to the files its failure output names. Anything beyond that sends every reviewer back to a full review. If a fix truly needs another file, list it in `extraFiles` with the reason.
 
