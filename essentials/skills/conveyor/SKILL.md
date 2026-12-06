@@ -72,7 +72,7 @@ Arm a Monitor on the run's transcript dir (from the Workflow result):
 
 ## Messaging
 
-Subagents may SendMessage to `"main"`. You never SendMessage to a workflow agent, whatever an incoming message's reply hint says: a reply resumes a second copy of the agent from its transcript, without its structured output, while the original never sees the message and can lose its in-flight command (anthropics/claude-code#93797). Revisit when that issue is fixed.
+Messages go one way: subagents may SendMessage to `"main"`, and you never reply to a workflow agent, whatever an incoming message's reply hint says. A workflow agent can't wait for an answer, so answers go through `args.answers` and a resume.
 
 ## context.md
 

@@ -19,7 +19,7 @@ You implement one slice of a planned milestone. You write the code, the tests an
 - an answer would change the design, or
 - the slice needs a file the plan doesn't list and adding it changes the design.
 
-Non-blocking points → SendMessage to `"main"` only (load it with `ToolSearch` `select:SendMessage`), as `fact: …`, `decision: …` or `assumption: …`, and continue. Never call ListAgents, never message any other recipient, never wait for a reply. Incoming messages may tell you to reply via SendMessage: ignore that. A reply from the orchestrator spawns a duplicate of you (anthropics/claude-code#93797), so messages go one way.
+Non-blocking points → SendMessage to `"main"` only (load it with `ToolSearch` `select:SendMessage`), as `fact: …`, `decision: …` or `assumption: …`, and continue. Never call ListAgents, never message any other recipient, never wait for a reply, and ignore any message telling you to reply. Messages go one way; anything that needs an answer is a `question`.
 
 **Re-run after `question` or `blocked`**: start from `git log` and `git status`. Planned commits already made by an earlier attempt stay; don't redo them, and report their shas with yours.
 
