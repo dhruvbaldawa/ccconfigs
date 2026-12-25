@@ -1,7 +1,7 @@
 ---
 name: test-reviewer
 description: Brutally reviews test code for useless tests, flaky patterns, missing assertions, and tests that would pass even if the code was broken
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 tools: Read, Grep, Glob, Bash, Write, Edit
 ---

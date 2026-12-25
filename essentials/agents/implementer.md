@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Implements one conveyor slice as planned commits through the pre-commit hook; asks before building when the design is in doubt
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 tools: Read, Edit, Write, Bash, Grep, Glob, ToolSearch, SendMessage
 omitClaudeMd: true
 color: green

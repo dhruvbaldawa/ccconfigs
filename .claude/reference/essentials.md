@@ -40,13 +40,13 @@ Planning and execution go through the **technical-planning** skill and **conveyo
 
 ## Agents
 
-**senior-engineer-reviewer** (claude-opus-5-5, medium): Brutal architecture/maintainability review with a round-aware contract — first review judges the diff against the whole repo; re-reviews are delta-only against prior findings. Verdicts on the shared reviewer scale: REJECT / NEEDS WORK / APPROVED WITH RESERVATIONS / SHIP IT — approved means the last two. Reviews the commit range plus the hook log; writes only scratch files in the task workspace, never context.md or the code under review. Half of the conveyor review gate.
+**senior-engineer-reviewer** (claude-opus-5-6, medium): Brutal architecture/maintainability review with a round-aware contract — first review judges the diff against the whole repo; re-reviews are delta-only against prior findings. Verdicts on the shared reviewer scale: REJECT / NEEDS WORK / APPROVED WITH RESERVATIONS / SHIP IT — approved means the last two. Reviews the commit range plus the hook log; writes only scratch files in the task workspace, never context.md or the code under review. Half of the conveyor review gate.
 
-**test-reviewer** (claude-sonnet-5-5, medium): Brutal test-quality review — useless tests, flaky patterns, missing assertions, isolation failures; same round-aware contract. Verdicts on the same shared scale: REJECT / NEEDS WORK / APPROVED WITH RESERVATIONS / SHIP IT — approved means the last two. The other half of the gate.
+**test-reviewer** (claude-sonnet-5-6, medium): Brutal test-quality review — useless tests, flaky patterns, missing assertions, isolation failures; same round-aware contract. Verdicts on the same shared scale: REJECT / NEEDS WORK / APPROVED WITH RESERVATIONS / SHIP IT — approved means the last two. The other half of the gate.
 
-**implementer** (claude-sonnet-5-5, tools allowlist without ListAgents/Agent/Workflow, omitClaudeMd): Implements one conveyor slice. Reads the workspace context.md first, asks before building (status `question` before any edit), writes each test red-first, commits the planned commits through the pre-commit hook, and reports status, shas, hookLog, redEvidence, extraFiles, facts, decisions and questions. Messages only "main".
+**implementer** (claude-sonnet-5-6, tools allowlist without ListAgents/Agent/Workflow, omitClaudeMd): Implements one conveyor slice. Reads the workspace context.md first, asks before building (status `question` before any edit), writes each test red-first, commits the planned commits through the pre-commit hook, and reports status, shas, hookLog, redEvidence, extraFiles, facts, decisions and questions. Messages only "main".
 
-**fixer** (claude-sonnet-5-5, same allowlist, omitClaudeMd): Fixes exactly the blocking review findings on a slice, one new commit per finding through the hook, scoped to the named files and their tests; maps finding ids to shas in its report.
+**fixer** (claude-sonnet-5-6, same allowlist, omitClaudeMd): Fixes exactly the blocking review findings on a slice, one new commit per finding through the hook, scoped to the named files and their tests; maps finding ids to shas in its report.
 
 ## Research
 
