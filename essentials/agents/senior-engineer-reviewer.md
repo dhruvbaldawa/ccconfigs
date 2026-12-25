@@ -1,7 +1,7 @@
 ---
 name: senior-engineer-reviewer
 description: Brutally reviews code like a senior engineer with no patience for architectural sins, premature abstractions, or code that will become tech debt
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 tools: Read, Grep, Glob, Bash, Write, Edit
 ---

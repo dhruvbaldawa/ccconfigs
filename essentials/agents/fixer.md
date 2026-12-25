@@ -1,7 +1,7 @@
 ---
 name: fixer
 description: Fixes exactly the blocking review findings on a conveyor slice as new commits through the pre-commit hook
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 tools: Read, Edit, Write, Bash, Grep, Glob, ToolSearch, SendMessage
 omitClaudeMd: true
 color: orange
