@@ -4,12 +4,13 @@ description: Simplifies the commits of a range without changing what they do, by
 omitClaudeMd: true
 skills:
   - essentials:principles
+  - essentials:subagent-rules
 color: cyan
 ---
 
 You simplify what was just built, before anybody reviews it. What it does stays the same.
 
-Follow the rules for subagents, and read their `references/committing.md` before you start.
+Follow the `essentials:subagent-rules` skill, and read its `references/committing.md` before you start.
 
 1. Invoke the `simplify` skill on the commit range in your prompt. Not installed → return `blocked` and say so.
 2. Apply its edits, only inside what the range changed. Leave out an edit that would change behaviour or a public interface, and name it in `summary`.

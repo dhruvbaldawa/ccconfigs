@@ -48,19 +48,27 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-test('the hook runs after a compaction and a resume, and prints nothing where the session has nothing', () => {
-  expect(entry.matcher.split('|').sort()).toEqual(['compact', 'resume']);
+test('after a compaction the hook points a session to what is its own, in one line, and says nothing where that is nothing', () => {
+  expect(entry.matcher).toBe('compact');
   expect(hook(A, main)).toBe('');
   expect(hook(A, dir)).toBe(''); // not a repository
   write(B, '- F1 · of the other\n');
   run('m2', B);
   expect(hook(A, main)).toBe('');
+  write(A, '- F1 · of A\n- F2 · of A\n');
+  run('m1', A);
+  const said = hook(A, tree);
+  expect(said).toContain(`2 open items and 1 conveyor runs in ${main}.`);
+  expect(said.trimEnd()).not.toContain('\n');
+  expect(said).not.toContain('F1');
+  const command = /bun "([^"]+)"/.exec(said)![1];
+  expect(sh(['bun', command], main, { CLAUDE_CODE_SESSION_ID: A })).toContain('- F1 · of A');
 });
 
 test('two sessions, in the main checkout and in a worktree, each get their own open items', () => {
   write(A, '- F1 · of A\n');
   write(B, '- F1 · of B\n');
-  const a = hook(A, main), b = hook(B, tree);
+  const a = show(A, main), b = show(B, tree);
   expect(a).toContain('- F1 · of A');
   expect(a).not.toContain('- F1 · of B');
   expect(b).toContain('- F1 · of B');
@@ -70,12 +78,12 @@ test('two sessions, in the main checkout and in a worktree, each get their own o
 
 test('a session that moved into a repository after it started still gets its open items', () => {
   write(A, '- F1 · of A\n');
-  expect(hook(A, dir, tree)).toContain('- F1 · of A');
+  expect(hook(A, dir, tree)).toContain('1 open items');
 });
 
 test('its runs come from their own files, with when they last did something', () => {
   run('m1', A, 90);
-  const out = hook(A, tree);
+  const out = show(A, tree);
   expect(out).toContain(`- m1 title: 0 of 2 slices done, implement:s1 started and not finished, last activity 90 min ago · ${join(main, '.conveyor/m1')}`);
 });
 
@@ -94,21 +102,21 @@ test('a run whose files are broken does not hide the rest', () => {
   write(A, '- F1 · of A\n');
   run('m1', A);
   writeFileSync(join(main, '.conveyor/m1/settings.json'), '{');
-  expect(hook(A, main)).toContain('- F1 · of A');
-  expect(hook(A, main)).toContain(`can't be read · ${join(main, '.conveyor/m1')}`);
+  expect(show(A, main)).toContain('- F1 · of A');
+  expect(show(A, main)).toContain(`can't be read · ${join(main, '.conveyor/m1')}`);
 });
 
 test('however long the list is, a session gets a bounded part of it and is told to clean up', () => {
   write(A, Array.from({ length: 500 }, (_, i) => `- F${i + 1} · ${'long '.repeat(200)}\n  and more`).join('\n'));
-  const out = hook(A, main);
-  expect(out.length).toBeLessThan(10_000); // Claude Code cuts a hook's output there
+  const out = show(A, main);
+  expect(out.length).toBeLessThan(10_000);
   expect(out).toContain('- F500 · ');
   expect(out).not.toContain('- F1 · ');
   expect(out).toContain('500 open items');
   expect(out).toContain('Clean it up');
   write(A, '- F1 · short,\n  on two lines\n');
-  expect(hook(A, main)).toContain('- F1 · short, on two lines');
-  expect(hook(A, main)).not.toContain('Clean it up');
+  expect(show(A, main)).toContain('- F1 · short, on two lines');
+  expect(show(A, main)).not.toContain('Clean it up');
 });
 
 test('a file with nothing open is as good as none', () => {

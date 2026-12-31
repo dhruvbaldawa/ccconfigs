@@ -1,4 +1,4 @@
-// ABOUTME: Checks what the plugin's agents rely on: the skills they preload, the rules the hook gives them and the references they read.
+// ABOUTME: Checks what the plugin's agents rely on: the skills they preload, the rules the hook sends them to and the references they read.
 // ABOUTME: Claude Code starts an agent without a skill it can't find, so a renamed skill would go unnoticed.
 
 import { expect, test } from 'bun:test';
@@ -36,18 +36,19 @@ test('the rules name every reference they have, and no other', () => {
   expect(named.sort()).toEqual(readdirSync(join(RULES, 'references')).sort());
 });
 
-test('every subagent, of any type, starts with the rules and where their references are', () => {
+test('every agent preloads the principles and the rules for subagents', () => {
+  for (const agent of agents) expect([agent, skillsOf(agent)]).toEqual([agent, ['essentials:principles', 'essentials:subagent-rules']]);
+});
+
+test('every other subagent, of any type, is told to invoke the rules', () => {
   const [entry] = JSON.parse(readFileSync(join(PLUGIN, 'hooks/hooks.json'), 'utf8')).hooks.SubagentStart;
   expect(entry.matcher).toBeUndefined();
-  const r = Bun.spawnSync(['sh', '-c', entry.hooks[0].command], { env: { ...process.env, CLAUDE_PLUGIN_ROOT: PLUGIN }, stdin: 'ignore' });
+  const r = Bun.spawnSync(['sh', '-c', entry.hooks[0].command], { stdin: 'ignore' });
   // Plain output would be ignored: this event only takes context from this field.
-  const { hookEventName, additionalContext: text } = JSON.parse(r.stdout.toString()).hookSpecificOutput;
+  const { hookEventName, additionalContext } = JSON.parse(r.stdout.toString()).hookSpecificOutput;
   expect(hookEventName).toBe('SubagentStart');
-  expect(text).toStartWith(`Base directory of these rules: ${RULES}\n`);
-  expect(text).toEndWith(readFileSync(join(RULES, 'SKILL.md'), 'utf8').split('\n---\n').slice(1).join('\n---\n'));
-  expect(text).toContain('4 minutes');
-  expect(text).not.toContain('description:');
-  expect(text.length).toBeLessThan(10_000); // Claude Code cuts a hook's output there
+  expect(additionalContext).toContain('invoke the `essentials:subagent-rules` skill');
+  for (const file of readdirSync(join(RULES, 'references'))) expect(additionalContext).toContain('`' + file.replace('.md', '') + '`');
 });
 
 test('every preloaded skill exists, under its own name, and may be loaded by an agent', () => {

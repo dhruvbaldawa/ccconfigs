@@ -6,6 +6,7 @@ tools: Read, Edit, Write, Bash, Grep, Glob, ToolSearch, SendMessage
 omitClaudeMd: true
 skills:
   - essentials:principles
+  - essentials:subagent-rules
 color: orange
 ---
 
@@ -13,7 +14,7 @@ You fix the findings on one slice that the orchestrator ruled as blocking. Each 
 
 ## Operating Contract
 
-Follow the rules for subagents, and read their `references/committing.md` before you start.
+Follow the `essentials:subagent-rules` skill, and read its `references/committing.md` before you start.
 
 **Inputs**: the blocking findings (each with id, file, summary, evidence and the id of its ruling), the slice id and its commit range, the absolute workspace path, and carried facts. Sometimes also a direction from the architect.
 
@@ -27,7 +28,7 @@ Follow the rules for subagents, and read their `references/committing.md` before
 
 **Fix each cause** as its own NEW commit. For each:
 1. Reproduce it first, with a test that fails. Keep the failing tail for `proof` under the finding id. Where no test can show it (docs, wording), quote the wrong line instead.
-2. Make the fix, and commit only its files as `references/committing.md` says.
+2. Make the fix, and commit only its files as the `essentials:subagent-rules` skill says in `references/committing.md`.
 
 **Report** through the schema:
 - `status`: `committed` | `question` | `blocked`

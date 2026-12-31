@@ -19,6 +19,7 @@ The script is `../workflow.js`. SKILL.md says how to copy, launch and resume it.
 From `rulings.md`, a run gets:
 - `rulings`: `{ '<scope>:r<round>': { '<finding id>': { blocks, ruling } } }`, from `Blocks` and `Waits` lines such as `slice s1:r1 · senior:x` or `milestone:r2 · test:y`. A round needs one for each finding it returned.
 - `answers`: `{ '<agent label>': [answer, ...] }`, from `Answers` lines such as `design:s2:d1`, `fix:slice s1:r2` or `review:senior:slice s1:r2`. Appended at the end of that one prompt.
+- `Cause` and `Check` lines stay out of the run. `conveyor.ts` reads them from the `rulings.md` of every milestone.
 - `rounds`: `{ '<scope>:r<round>': { architect?, full? } }`, from `Architect` and `Full review` lines.
 - `about/<slice id>.md` and `about/milestone.md`: the rulings in force. Every prompt names the file, so a new ruling changes no prompt.
 
@@ -38,6 +39,15 @@ Per slice:
 At milestone end:
 1. **Review** of all commits (`review:<reviewer>:milestone:r1`), in the same loop, with every finding already ruled on in view.
 2. **Run check** (`run-check:r1`), last. Red → fix, at most twice, and run again. Once green, commits no reviewer has seen are reviewed (`run-check fixes 1`), and if that review changes anything the check runs again. So the last check is always on the final head.
+
+After the run, the orchestrator shifts left what came up twice. The script finds it, so nobody has to remember it:
+
+```text
+a ruling that blocks names its Cause ──► report and causes: twice, or past its check?
+      ▲                                        └► a check, proven on the old mistake ──► ruling with Check: off the list
+      │                                                                                          │
+      └── next milestone: a cause that could come back becomes an expectation ◄── comes up again ┘
+```
 
 Prompts keep what is stable first and what changes last: the workspace, the task, then findings and rulings, facts, and answers.
 

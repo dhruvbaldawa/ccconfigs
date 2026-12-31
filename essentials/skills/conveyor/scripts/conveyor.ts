@@ -3,10 +3,11 @@
 // usage: bun conveyor.ts prepare <workspace>
 //        bun conveyor.ts status <workspace> [<transcript dir>]
 //        bun conveyor.ts report <workspace> [<transcript dir>]
+//        bun conveyor.ts causes <workspace>
 // The transcript dir is needed once: status and report remember it.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { basename, join, resolve } from 'path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { basename, dirname, join, resolve } from 'path';
 
 import { parseLines, readSteps, slicesOf, type Step } from './journal';
 
@@ -25,10 +26,12 @@ export interface Ruling {
   answers: string[]; // labels of the calls it answers
   architect: string[]; // rounds whose findings the architect looks at before the fix
   full: string[]; // rounds after whose fix every reviewer judges the whole again
+  cause: string; // why the findings it blocks could happen
+  checks: { cause: string; by: string }[]; // what now catches a cause
 }
 
 const HEADING = /^## (\S+) · (one-way|two-way) · (\S.*)$/;
-const FIELD = /^(Question|Ruling|Reason|Applies|Replaces|Blocks|Waits|Answers|Architect|Full review):\s*(.*)$/;
+const FIELD = /^(Question|Ruling|Reason|Applies|Replaces|Blocks|Waits|Answers|Architect|Full review|Cause|Check):\s*(.*)$/;
 const list = (text: string) => text.split(',').map((x) => x.trim()).filter(Boolean);
 
 /** Reads rulings.md. Everything wrong with it is reported at once, so one edit can fix it. */
@@ -50,7 +53,7 @@ export function parseRulings(text: string, sliceIds: string[]): { rulings: Rulin
         problems.push(`not a ruling heading, expected "## <id> · one-way|two-way · <who decided>": ${line}`);
         continue;
       }
-      r = { id: h[1], door: h[2], by: h[3], question: '', ruling: '', reason: '', applies: [], replaces: [], findings: [], answers: [], architect: [], full: [] };
+      r = { id: h[1], door: h[2], by: h[3], question: '', ruling: '', reason: '', applies: [], replaces: [], findings: [], answers: [], architect: [], full: [], cause: '', checks: [] };
       if (rulings.some((x) => x.id === h[1])) problems.push(`${h[1]} is used twice`);
       rulings.push(r);
       continue;
@@ -71,6 +74,12 @@ export function parseRulings(text: string, sliceIds: string[]): { rulings: Rulin
       for (const id of r.applies) if (!sliceIds.includes(id)) problems.push(`${r.id} applies to "${id}", which is not a slice`);
     } else if (name === 'Replaces') r.replaces.push(...list(value));
     else if (name === 'Answers') r.answers.push(value.trim());
+    else if (name === 'Cause') r.cause = value.trim();
+    else if (name === 'Check') {
+      const at = value.indexOf(' · ');
+      if (at < 0) problems.push(`${r.id}: "${line}" needs "<cause> · <what catches it>"`);
+      else r.checks.push({ cause: value.slice(0, at).trim(), by: value.slice(at + 3).trim() });
+    }
     else {
       const at = value.indexOf(' · ');
       const round = (at < 0 ? value : value.slice(0, at)).trim();
@@ -85,6 +94,7 @@ export function parseRulings(text: string, sliceIds: string[]): { rulings: Rulin
   }
   for (const x of rulings) {
     if (!x.ruling || !x.reason) problems.push(`${x.id} needs a Ruling and a Reason`);
+    if (!x.cause && x.findings.some((f) => f.blocks)) problems.push(`${x.id} blocks a finding, so it needs a Cause: why could this happen?`);
     if (x.door === 'one-way' && /orchestrator/i.test(x.by)) problems.push(`${x.id} is a one-way door, which is not the orchestrator's to decide`);
     for (const id of x.replaces) if (!rulings.some((y) => y.id === id)) problems.push(`${x.id} replaces ${id}, which does not exist`);
   }
@@ -163,6 +173,40 @@ export function prepare(ws: string): string {
   return `ready: ${script}`;
 }
 
+/**
+ * Every cause that blocked something, in this milestone and the earlier ones
+ * beside it, oldest milestone first. Those that came up twice, or again after
+ * their check, are the ones to stop earlier.
+ */
+export function causes(ws: string): { repeated: string[]; once: string[] } {
+  const root = dirname(ws);
+  const all = (existsSync(root) ? readdirSync(root) : []).map((name) => join(root, name)).filter((dir) => existsSync(join(dir, 'rulings.md')));
+  const age = (dir: string) => statSync(dir).birthtimeMs;
+  const known = new Map<string, { cause: string; seen: string[]; check: string }>();
+  const at = (cause: string) => {
+    const key = cause.toLowerCase().replace(/\s+/g, ' ');
+    if (!known.has(key)) known.set(key, { cause, seen: [], check: '' });
+    return known.get(key)!;
+  };
+  for (const dir of all.sort((a, b) => age(a) - age(b)))
+    for (const r of inForce(parseRulings(read(join(dir, 'rulings.md')), []).rulings)) {
+      if (r.cause && r.findings.some((f) => f.blocks)) at(r.cause).seen.push(`${basename(dir)} ${r.id}`);
+      for (const c of r.checks) Object.assign(at(c.cause), { seen: [], check: c.by });
+    }
+  const open = [...known.values()].filter((k) => k.seen.length);
+  const needs = (k: (typeof open)[number]) => k.seen.length > 1 || !!k.check;
+  return {
+    repeated: open.filter(needs).map((k) => `- ${k.cause} (${k.seen.join(', ')})${k.check ? `. Got past its check: ${k.check}` : ''}`),
+    once: open.filter((k) => !needs(k)).map((k) => `- ${k.cause} (${k.seen[0]})`),
+  };
+}
+
+const causesText = (ws: string) => {
+  const { repeated, once } = causes(ws);
+  return ['Came up more than once, or got past their check. Each needs a check:', ...(repeated.length ? repeated : ['None.']),
+    '', 'Came up once:', ...(once.length ? once.slice(-20) : ['None.'])].join('\n');
+};
+
 export interface Finding {
   round: string; // <scope>:r<round>
   id: string;
@@ -221,6 +265,8 @@ export function status(ws: string, given?: string): string {
   if (waiting.length) {
     out.push('', 'If something blocks, a ruling can also ask for one or both of these ("After a fix" in SKILL.md):');
     for (const round of new Set(waiting.map((f) => f.round))) out.push(`Architect: ${round}`, `Full review: ${round}`);
+    const { repeated, once } = causes(ws);
+    out.push('', 'A ruling that blocks names its Cause. Causes so far, to be named in the same words when it is the same one:', ...(repeated.length + once.length ? [...repeated, ...once.slice(-20)] : ['None.']));
   }
   const asking = steps.filter((s) => ['question', 'blocked'].includes(s.result?.status) && !answers[s.label]);
   if (asking.length) {
@@ -278,6 +324,7 @@ export function report(ws: string, given?: string): string {
   out.push(...section("The orchestrator's rulings", current.filter((r) => /orchestrator/i.test(r.by)).map(line)));
   const found = (f: (typeof findings)[number]) => `- [${f.severity}] ${f.file}: ${f.summary} (${f.id}, ${f.round}, ${f.ruled?.ruling ?? 'NO RULING'})`;
   out.push(...section('Findings that blocked', findings.filter((f) => f.ruled?.blocks).map(found)));
+  out.push(...section('Causes that need a check', causes(ws).repeated));
   out.push(...section('Clean-up list', findings.filter((f) => !f.ruled?.blocks).map(found)));
   out.push(...section('Decisions the agents made', carried('decisions')));
   out.push(...section('Facts for the next milestone', carried('facts')));
@@ -297,9 +344,10 @@ if (import.meta.main) {
     prepare: () => prepare(resolve(ws)),
     status: () => status(resolve(ws), dir),
     report: () => report(resolve(ws), dir),
+    causes: () => causesText(resolve(ws)),
   };
   if (!commands[command] || !ws) {
-    console.error('usage: bun conveyor.ts prepare <workspace> | status <workspace> [<transcript dir>] | report <workspace> [<transcript dir>]');
+    console.error('usage: bun conveyor.ts prepare <workspace> | status <workspace> [<transcript dir>] | report <workspace> [<transcript dir>] | causes <workspace>');
     process.exit(2);
   }
   try {

@@ -6,6 +6,7 @@ effort: high
 tools: Read, Grep, Glob, Bash, WebSearch, WebFetch
 skills:
   - essentials:principles
+  - essentials:subagent-rules
 color: blue
 ---
 

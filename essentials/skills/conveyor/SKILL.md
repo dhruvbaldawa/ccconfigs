@@ -25,7 +25,7 @@ Not sure which it is → it is the user's.
 ## Seed
 
 1. **Plan the milestone**: before you write anything, invoke the `essentials:technical-planning` skill with the milestone as its argument. It settles the goal, the risks and their order, and what is deferred. Keep its questions for step 4, where the user gets them together. When PLAN.md or the milestone in it is missing, it writes that first, and the user agrees to it before you go on.
-2. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, and `.conveyor/causes.md` if it exists. Invoke the `essentials:principles` skill unless its text is already in your context. Run `bun <skill-dir>/scripts/open-items.ts`: it shows your open items, and what other sessions have open or running here. A cause listed there that this milestone could repeat becomes an expectation.
+2. **Read** the milestone in PLAN.md, and the Goals in the project's `DESIGN.md`. Invoke the `essentials:principles` skill unless its text is already in your context. Run `bun <skill-dir>/scripts/open-items.ts`: it shows your open items, and what other sessions have open or running here. Run `bun <skill-dir>/scripts/conveyor.ts causes <workspace>`: a cause from earlier milestones that this one could repeat becomes an expectation.
 3. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
    - what will be true for the people who use it, and what is out of scope;
    - the direction it is a step towards;
@@ -71,10 +71,11 @@ What happened in the run is in its `journal.jsonl`. Don't keep a log of it: ask 
 - `prepare <workspace>` checks `rulings.md`, writes the settings and rulings into `workflow.js`, and writes `about/<slice id>.md` for each slice and `about/milestone.md`. Run it before every launch and resume.
 - `status <workspace> [<transcript dir>]` says what is true now: the slices and their heads, the last step, and the findings and questions that wait for you, with the lines to rule on them. Give the transcript dir once, right after the launch; it is remembered with the run's id.
 - `report <workspace> [<transcript dir>]` writes the facts of the final report to `report-draft.md`.
+- `causes <workspace>` lists the causes of what blocked, in this milestone and the earlier ones, and which of them need a check.
 
 ## Open items
 
-A long session is compacted many times, and a summary loses things. Your open items are what you still owe that no run's files hold. After a compaction or a resume a hook shows you them and your runs. Trust them over the summary, then run `status` for a run that is going on, and read its `rulings.md`.
+A long session is compacted many times, and a summary loses things. Your open items are what you still owe that no run's files hold. After a compaction a hook tells you how many you have. Run the script below and trust it over the summary. Then run `status` for a run that is going on, and read its `rulings.md`.
 
 `bun <skill-dir>/scripts/open-items.ts` prints its path, `<main checkout>/.conveyor/open-items/<your session id>.md`, from any worktree. One line each:
 
@@ -88,7 +89,7 @@ A long session is compacted many times, and a summary loses things. Your open it
 - **A decision is an item only until it is written where it belongs**: a ruling for the current milestone, the project's own documents for the rest. There other sessions find it too.
 - **Don't note which run is active.** The script reads that from the runs' files, with the last activity. A run that is not finished and has been silent for long has probably stopped: `status` it, don't assume.
 - **One session, one file.** Never write to another session's. To take over from a session, first have the user confirm that it has ended. Then move its lines to yours, and give `status` your own transcript dir once you resume its run. `/clear` and a fork give you a new session id, so the same goes for them.
-- At Finish, the clean-up list becomes one line that points to the report. The hook shows only the newest items of a long list, and tells you to clean it up.
+- At Finish, the clean-up list becomes one line that points to the report. The script shows only the newest items of a long list, and tells you to clean it up.
 
 ## Launch
 
@@ -137,6 +138,7 @@ Reason: Expect failure. Showing old access could expose code.
 Applies: s2
 Replaces: M6-R7
 Blocks: slice s2:r1 · senior:page.ts-old-access
+Cause: no expectation said what happens when a service is down
 Waits: slice s2:r1 · test:page.test.ts-wording
 Answers: design:s2:d1
 Architect: slice s2:r1
@@ -146,6 +148,7 @@ Full review: slice s2:r1
 - The heading has the id, the door and who decided it: `orchestrator` or `user`. A one-way door is never the orchestrator's.
 - `Applies` names the slices whose agents must know it. Leave it out when another slice might need it too: a slice you forget never sees the ruling.
 - `Blocks` and `Waits` take one finding a line. `status` prints each line ready to use, as `Waits`: change it where the finding blocks.
+- `Cause` says why the mistake could happen, not what it looked like. Every ruling that blocks needs one, so give findings with different causes a ruling each. Use the words of an earlier ruling when the cause is the same: `status` lists them.
 - `Answers` names the call that waits for this ruling, one a line. That agent gets the ruling and its reason.
 - `Architect` and `Full review` name a round and change what happens after its ruling: see below.
 - The reason cites a principle by name, or a goal from `DESIGN.md`.
@@ -195,9 +198,11 @@ Write a ruling, usually one that `Answers` the call that should hear it, then `p
 
 ## Finish
 
-1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id>`. That file is kept across milestones and shared by all sessions: append a line with `>>`, and edit it only to delete. Delete a cause when its check is merged, or when three milestones went by without it. A cause seen twice gets a check, chosen by the principle "Put a rule where it can't be skipped".
-   - Prove the check: put the original mistake back and see it caught.
+1. **Shift left.** `report` lists every cause that came up twice, in this milestone or an earlier one, or that got past its check. Each gets something that stops it earlier next time, chosen by the principle "Put a rule where it can't be skipped".
    - Propose it to the user as its own change, outside the milestone's commits.
+   - Prove it: put the original mistake back and see it caught.
+   - Then write a ruling with `Check: <cause> · <what catches it>`, which takes the cause off the list. If it comes up again after that, it is listed again.
+   - Not now → an open item. You are not finished while the list has a cause with neither.
 2. **Move lasting rulings** and the decisions among your open items to the project's `DESIGN.md`, as a proposed change, and delete the items that are done.
 3. **Report**, outcome first, in complete sentences. `conveyor.ts report` drafts everything below except CI status and what was not verified:
    - slices with their commit SHAs, and each expectation with its proof;

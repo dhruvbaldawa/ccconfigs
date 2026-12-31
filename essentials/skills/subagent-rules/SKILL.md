@@ -1,6 +1,6 @@
 ---
 name: subagent-rules
-description: How a subagent works, whatever workflow it is part of. A hook gives this to every subagent at start; load it yourself only when you are one and don't have it.
+description: How a subagent works, whatever workflow it is part of. Use at the start when you are a subagent, before any other step.
 argument-hint: "[committing | reviewing]"
 user-invocable: false
 ---

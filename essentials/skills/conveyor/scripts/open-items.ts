@@ -1,14 +1,14 @@
 // ABOUTME: Shows a session its open items and its conveyor runs, from whichever worktree of the repository it is in.
 // ABOUTME: One file per session, so nobody else writes to it. Which run is whose, and how far, is read from the run's own files.
 // usage: bun open-items.ts          where your open items are, what they are, and what other sessions have here
-//        bun open-items.ts hook     only what is yours; prints nothing if that is nothing
+//        bun open-items.ts hook     one line that says how much is yours; prints nothing if that is nothing
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
 
 import { readSteps, slicesOf } from './journal';
 
-const MOST = 35; // items shown; with LONGEST this stays under the 10,000 characters a hook may print
+const MOST = 35; // items shown, so that a list nobody cleans up can't fill the context
 const LONGEST = 220;
 
 /** The main checkout, which is the same from every worktree; the folder itself outside a repository. */
@@ -63,7 +63,10 @@ function show(root: string, session: string, onlyMine: boolean): string {
   const items = itemsOf(mine);
   const runs = runsIn(root);
   const myRuns = runs.filter((r) => r.session === session);
-  if (onlyMine && !items.length && !myRuns.length) return '';
+  if (onlyMine) {
+    if (!items.length && !myRuns.length) return '';
+    return `You have ${items.length} open items and ${myRuns.length} conveyor runs in ${root}. The summary may have lost some. Before you go on, run this there and trust it over the summary: bun "${import.meta.path}"\n`;
+  }
   const out = [`Your open items are in ${mine}. ${existsSync(mine) ? 'That file is newer than any summary of the conversation.' : "It doesn't exist yet."}`];
   if (items.length) {
     const all = items.length <= MOST && items.every((x) => x.length <= LONGEST);
@@ -71,13 +74,11 @@ function show(root: string, session: string, onlyMine: boolean): string {
     out.push(...items.slice(-MOST).map((x) => (x.length > LONGEST ? x.slice(0, LONGEST) + '…' : x)));
   }
   if (myRuns.length) out.push('', 'Your conveyor runs. For more: bun conveyor.ts status <workspace>', ...myRuns.slice(-5).map((r) => r.line));
-  if (!onlyMine) {
-    const others = filesIn(dir).filter((f) => f.endsWith('.md') && join(dir, f) !== mine)
-      .map((f) => ({ f, n: itemsOf(join(dir, f)).length })).filter((x) => x.n)
-      .map(({ f, n }) => `- ${n} open items · ${join(dir, f)}`);
-    others.push(...runs.filter((r) => r.session !== session).map((r) => `${r.line} · session ${r.session}`));
-    if (others.length) out.push('', 'Of other sessions, which may still be at work. Read, but never write:', ...others);
-  }
+  const others = filesIn(dir).filter((f) => f.endsWith('.md') && join(dir, f) !== mine)
+    .map((f) => ({ f, n: itemsOf(join(dir, f)).length })).filter((x) => x.n)
+    .map(({ f, n }) => `- ${n} open items · ${join(dir, f)}`);
+  others.push(...runs.filter((r) => r.session !== session).map((r) => `${r.line} · session ${r.session}`));
+  if (others.length) out.push('', 'Of other sessions, which may still be at work. Read, but never write:', ...others);
   return out.join('\n') + '\n';
 }
 

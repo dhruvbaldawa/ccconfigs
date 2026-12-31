@@ -2,11 +2,11 @@
 // ABOUTME: The round trip runs the prepared workflow.js with stubbed agents and a journal shaped like the real one.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
-import { compile, findingsOf, parseRulings, prepare, report, status, withSettings } from './conveyor';
+import { causes, compile, findingsOf, parseRulings, prepare, report, status, withSettings } from './conveyor';
 import { slicesOf, stepsOf } from './journal';
 
 const dirs: string[] = [];
@@ -27,14 +27,15 @@ const slice = (id: string) => ({
 const SETTINGS = { title: "M6 · it's $& here", baseSha: 'base0', checkCommand: 'make check', reviewers: [{ name: 'senior', agent: 'a:senior' }, { name: 'test', agent: 'a:test' }], slices: [slice('s1'), slice('s2')] };
 
 function workspace(settings: Record<string, any> = SETTINGS, rulings = '') {
-  const ws = tempDir();
+  const ws = join(tempDir(), 'm6');
+  mkdirSync(ws);
   writeFileSync(join(ws, 'settings.json'), JSON.stringify(settings));
   writeFileSync(join(ws, 'plan.md'), '# The plan\n');
   if (rulings) writeFileSync(join(ws, 'rulings.md'), rulings);
   return ws;
 }
 const ruling = (id: string, lines: string[] = [], door = 'two-way', by = 'orchestrator') =>
-  [`## ${id} · ${door} · ${by}`, `Ruling: do ${id}.`, 'Reason: because.', ...lines, ''].join('\n');
+  [`## ${id} · ${door} · ${by}`, `Ruling: do ${id}.`, 'Reason: because.', ...(lines.some((l) => l.startsWith('Blocks')) && !lines.some((l) => l.startsWith('Cause')) ? ['Cause: some cause'] : []), ...lines, ''].join('\n');
 const parsed = (...texts: string[]) => {
   const { rulings, problems } = parseRulings(texts.join('\n'), ['s1', 's2']);
   expect(problems).toEqual([]);
@@ -45,18 +46,20 @@ const problemsOf = (...texts: string[]) => parseRulings(texts.join('\n'), ['s1',
 describe('rulings.md', () => {
   test('every field is read, and a text can go on over several lines', () => {
     const [r] = parsed('# Rulings\n\nWords before the first one are left alone.\n',
-      '## R1 · one-way · user\nQuestion: Which?\nRuling: This\n  and that.\nReason: Expect failure.\nApplies: slice s1, s2\nBlocks: slice s1:r1 · senior:a, b · c\nAnswers: design:s1:d1\n');
+      '## R1 · one-way · user\nQuestion: Which?\nRuling: This\n  and that.\nReason: Expect failure.\nApplies: slice s1, s2\nBlocks: slice s1:r1 · senior:a, b · c\nAnswers: design:s1:d1\nCause: No limit was asked for\nCheck: old cause · a lint rule · x\n');
     expect(r).toEqual({
       id: 'R1', door: 'one-way', by: 'user', question: 'Which?', ruling: 'This and that.', reason: 'Expect failure.', applies: ['s1', 's2'], replaces: [], architect: [], full: [],
       findings: [{ round: 'slice s1:r1', id: 'senior:a, b · c', blocks: true }], answers: ['design:s1:d1'],
+      cause: 'No limit was asked for', checks: [{ cause: 'old cause', by: 'a lint rule · x' }],
     });
   });
 
   test('says everything that is wrong at once', () => {
     const problems = problemsOf(
       '## R1 two-way\n', ruling('R2'), ruling('R2'), ruling('R3', ['Applies: s9']), ruling('R4', ['Replaces: R99']),
-      ruling('R5', ['Waits: senior:x']), '## R6 · two-way · orchestrator\nRuling: yes.\n', ruling('R7', [], 'one-way'));
-    for (const part of ['not a ruling heading', 'R2 is used twice', 'R3 applies to "s9"', 'R4 replaces R99', 'R5: "Waits: senior:x"', 'R6 needs a Ruling and a Reason', 'R7 is a one-way door'])
+      ruling('R5', ['Waits: senior:x']), '## R6 · two-way · orchestrator\nRuling: yes.\n', ruling('R7', [], 'one-way'),
+      '## R8 · two-way · user\nRuling: yes.\nReason: x.\nBlocks: slice s1:r1 · senior:a\n', ruling('R9', ['Check: a lint rule']));
+    for (const part of ['R8 blocks a finding, so it needs a Cause', 'R9: "Check: a lint rule" needs', 'not a ruling heading', 'R2 is used twice', 'R3 applies to "s9"', 'R4 replaces R99', 'R5: "Waits: senior:x"', 'R6 needs a Ruling and a Reason', 'R7 is a one-way door'])
       expect(problems).toContain(part);
   });
 
@@ -78,6 +81,36 @@ describe('what a ruling asks for besides a fix', () => {
   test('a round that cannot exist is a problem, in every field that names one', () => {
     for (const line of ['Architect: slice s1', 'Full review: s1:r1', 'Architect: slice s9:r1', 'Blocks: s1:r1 · senior:a'])
       expect(problemsOf(ruling('R1', [line]))).toContain('names no round');
+  });
+});
+
+describe('causes', () => {
+  // Milestones are told apart by age, so each folder is made in turn.
+  const milestones = async (...rulings: string[]) => {
+    const root = tempDir();
+    for (const [i, text] of rulings.entries()) {
+      mkdirSync(join(root, `m${9 - i}`));
+      writeFileSync(join(root, `m${9 - i}`, 'rulings.md'), text);
+      await Bun.sleep(5);
+    }
+    return causes(join(root, 'not made yet'));
+  };
+  const blocked = (id: string, cause: string, more: string[] = []) => ruling(id, [`Cause: ${cause}`, 'Blocks: slice s1:r1 · senior:a', ...more]);
+
+  test('one that came up in two rulings needs a check, whichever milestones they are in', async () => {
+    const got = await milestones(blocked('R1', 'No limit asked for') + blocked('R2', 'Other'), blocked('R1', 'no limit  asked for'));
+    expect(got).toEqual({ repeated: ['- No limit asked for (m9 R1, m8 R1)'], once: ['- Other (m9 R2)'] });
+  });
+
+  test('a check settles it, until it comes up again after the check', async () => {
+    const twice = blocked('R1', 'A') + blocked('R2', 'A'), check = ruling('R3', ['Check: A · lint rule no-a']);
+    expect(await milestones(twice, check)).toEqual({ repeated: [], once: [] });
+    expect(await milestones(twice + check, blocked('R1', 'A'))).toEqual({ repeated: ['- A (m8 R1). Got past its check: lint rule no-a'], once: [] });
+  });
+
+  test('a ruling that was replaced, or that blocks nothing, does not count', async () => {
+    const got = await milestones(blocked('R1', 'A') + blocked('R2', 'A', ['Replaces: R1']) + ruling('R3', ['Cause: A', 'Waits: slice s1:r1 · senior:b']));
+    expect(got).toEqual({ repeated: [], once: ['- A (m9 R2)'] });
   });
 });
 
@@ -201,7 +234,7 @@ describe('a run from start to report', () => {
     // The ids must be the ones the workflow asks about, a repeated one included.
     expect(lines.map((l) => l.split(' · ')[1])).toEqual(stopped.missing);
 
-    writeFileSync(join(ws, 'rulings.md'), [ruling('R1', [lines[0].replace('Waits', 'Blocks')]), ruling('R2', lines.slice(1)), ruling('R3', [], 'one-way', 'user')].join('\n'));
+    writeFileSync(join(ws, 'rulings.md'), [ruling('R1', ['Cause: nobody asked', lines[0].replace('Waits', 'Blocks')]), ruling('R2', lines.slice(1)), ruling('R3', [], 'one-way', 'user')].join('\n'));
     prepare(ws);
     const done = await runPrepared(ws, dir, answer);
     expect(done.status).toBe('complete');
@@ -243,6 +276,10 @@ describe('a run from start to report', () => {
     expect(status(ws, dir)).not.toContain('did not settle');
     journal(2);
     expect(status(ws, dir)).toContain('1 fix did not settle slice s1');
+    writeFileSync(join(ws, 'rulings.md'), ruling('R1', ['Cause: nobody asked', 'Blocks: slice s1:r1 · senior:a']) + ruling('R2', ['Cause: nobody asked', 'Blocks: slice s1:r1 · test:b']));
+    expect(status(ws, dir)).toContain('- nobody asked (m6 R1, m6 R2)');
+    report(ws, dir);
+    expect(readFileSync(join(ws, 'report-draft.md'), 'utf8')).toContain('## Causes that need a check\n\n- nobody asked (m6 R1, m6 R2)');
   });
 
   test('a question shows with its label until a ruling answers it', () => {
