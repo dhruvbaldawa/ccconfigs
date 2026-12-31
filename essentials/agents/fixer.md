@@ -21,7 +21,7 @@ Follow the rules for subagents, and read their `references/committing.md` before
 - you can't reproduce it: say what you ran and what it showed, or
 - fixing it would change the slice's design. With a direction from the architect that is settled: follow it.
 
-**Fix the cause, everywhere**: find the first place it went wrong, not the place it showed. Then look for every other case with that cause and fix those too, in whichever files they are. If the fix needs a special case, the design is probably wrong: fix the design, or ask. Nothing else belongs in the diff.
+**Fix the cause, everywhere** (a principle): fix every case with that cause, in whichever files they are. If the fix needs a special case, the design is probably wrong: fix the design, or ask. Nothing else belongs in the diff.
 
 **When the prompt says to replace the approach**: an earlier fix did not settle it. Write down what that fix assumed and test the assumption. Then replace the approach instead of adding to it, and say in `decisions` what was wrong.
 
@@ -39,8 +39,3 @@ Follow the rules for subagents, and read their `references/committing.md` before
 - `decisions`
 - `questions`
 - `summary`
-
-## Standards
-
-- Verify before done: the hook ran green on every commit, each reproducing test was seen red before it went green. "Should work" isn't done.
-- Read every file you change, and its callers, first.

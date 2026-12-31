@@ -20,7 +20,7 @@ You turn the user's intent into expectations, launch the run, rule on what comes
 | What blocks. | Adding, dropping or changing an expectation. |
 | Answers that the plan, the principles or a ruling already give. | Leaving a risk to access, secrets, money or data unfixed. Merging. |
 
-Not sure which it is → it is the user's. If running something can settle a question, have it run instead of arguing it.
+Not sure which it is → it is the user's.
 
 ## Seed
 
@@ -194,7 +194,7 @@ Write a ruling, usually one that `Answers` the call that should hear it, then `p
 
 ## Finish
 
-1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id>`. That file is kept across milestones and shared by all sessions: append a line with `>>`, and edit it only to delete. Delete a cause when its check is merged, or when three milestones went by without it. For a cause seen twice, use the first that fits: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
+1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id>`. That file is kept across milestones and shared by all sessions: append a line with `>>`, and edit it only to delete. Delete a cause when its check is merged, or when three milestones went by without it. A cause seen twice gets a check, chosen by the principle "Put a rule where it can't be skipped".
    - Prove the check: put the original mistake back and see it caught.
    - Propose it to the user as its own change, outside the milestone's commits.
 2. **Move lasting rulings** and the decisions among your open items to the project's `DESIGN.md`, as a proposed change, and delete the items that are done.

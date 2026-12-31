@@ -25,15 +25,16 @@ project's own rules win over these. With an argument, such as `design` or a ques
   lower layer never knows a higher one: it returns a value, or emits an event when that isn't enough.
 - Model the domain: shape the data before the logic. Make wrong states impossible to represent, parse input once where
   it enters, and trust it inside. When branches pile up, or two flags have to agree, rethink the shape.
-- Subtract before you add: in the code the request touches, reuse, simplify or remove first. Leave fewer concepts than
-  you found.
+- Subtract before you add: build what the request needs and no more. In the code it touches, reuse, simplify or remove
+  first, and leave fewer concepts than you found. Options and abstractions with a single use can wait.
 - Design as if it were always needed: fit a new requirement into the design as though it had been there from the start,
   instead of bolting it on. Deliver that in small steps. If it means restructuring beyond the request, propose that.
 - Step towards the known direction: a written plan counts, a guess doesn't. Aim at the end state and avoid throwaway
   bridges. Planned breakage is fine on a branch, never in what is deployed.
 - Compare before you commit: for a new kind of interface or architecture, sketch two or three different shapes.
 - Experience first: weigh the person who uses it, calls it or maintains it above what is easy to build.
-- Expect failure: work can stop, retry or run twice at any point without damage.
+- Expect failure: work can stop, retry or run twice at any point without damage. Handle the failures that can really
+  happen, not imagined ones.
 
 ## How to work
 
@@ -45,4 +46,10 @@ part you have not. Code that compiles, passing tests and finished steps are evid
 - Small steps you can check: each ends in a state you can verify. Don't start the next one on a broken one.
 - Keep the check: what convinced you that a change is fit for the main branch belongs in the test suite, whatever kind of
   check it was: a script, a try by hand, a probe of the real thing. If it can't go in, say why.
-- Attack the premise: after two failed fixes that assume the same thing, write that assumption down and test it.
+- Fix the cause: find the first place it went wrong, not the place it showed, and look for the same cause elsewhere.
+  Prefer the real fix to a workaround.
+- Attack the premise: after two failed fixes that assume the same thing, write that assumption down and test it. After
+  three failed attempts, stop and say what you tried.
+- Put a rule where it can't be skipped: for a mistake made twice, use the first of these that fits: a design that makes
+  it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review. Use a check when
+  the rule is clear-cut and the check costs less than the mistake.

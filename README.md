@@ -2,7 +2,7 @@
 
 Dhruv's Claude Code plugin marketplace.
 
-The global config (`CLAUDE.md`, `rules/code.md`, `settings.json`, the ccstatusline config) lives in the
+The global config (`CLAUDE.md`, `main-session.md`, `rules/code.md`, `settings.json`, the ccstatusline config) lives in the
 [dotfiles](https://github.com/dhruvbaldawa/dotfiles) repo and is installed with chezmoi.
 
 ## Setup

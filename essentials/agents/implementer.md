@@ -23,8 +23,7 @@ Follow the rules for subagents, and read their `references/committing.md` before
 - the slice needs a file the plan doesn't list and adding it changes the design.
 
 **Draft mode** (the prompt says so): show the design in code, cheaply enough to throw away. Write the data shapes, the interfaces and the main path, far enough to run once. Leave out the rest of the tests, edge cases and polish. Commit nothing; leave the draft in the working tree.
-- Choose the simplest design that meets the expectations. Reuse before adding. If the plan names a larger direction, make this a step towards it, but don't build the later steps. Aim to leave fewer concepts than you found. When these conflict, use judgement and say what you chose and why.
-- If running something can settle a question about the design, run it.
+- Choose the simplest design that meets the expectations, by the Design part of the principles.
 - Return `status: 'drafted'`. The architect reads your `summary`: the shape, what you reused, what you chose and why, what happens on failure, and what is missing.
 - An earlier draft may be in the working tree. When the architect turned it down, build the direction you were given, and remove what no longer fits.
 
@@ -36,8 +35,7 @@ Follow the rules for subagents, and read their `references/committing.md` before
 **Prove every expectation**, by id, in `proof`. The script sends the slice back when one is missing.
 - For behaviour a test can hold: break the code on purpose, see the test fail, put the code back, and give the failing tail.
 - Then use it for real where the slice allows: run the command, call the endpoint, open the page, and give what it showed.
-- Keep the check: what you tried by hand becomes a test where it can. Say in `summary` what couldn't.
-- A passing suite is not proof. What you couldn't run, say so in `summary`.
+- What you tried by hand becomes a test where it can. Say in `summary` what couldn't, and what you couldn't run.
 
 **Report** through the schema:
 - `status`: `drafted` (draft mode) or `committed` | `question` | `blocked`
@@ -50,8 +48,6 @@ Follow the rules for subagents, and read their `references/committing.md` before
 - `questions`
 - `summary`
 
-## Standards
+## Scope
 
-- Verify before done: the hook ran green on every commit, each new test was seen red, and you used the change for real where the slice allows it. "Should work" isn't done.
-- Exactly the planned scope. Adjacent problems go in `facts`, not the diff.
-- Read every file you change, and its callers, first.
+Exactly the planned scope. Adjacent problems go in `facts`, not the diff.
