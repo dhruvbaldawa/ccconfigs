@@ -58,3 +58,16 @@ test('every preloaded skill exists, under its own name, and may be loaded by an 
     expect(front(path)).not.toContain('disable-model-invocation: true');
   }
 });
+
+test('every essentials: name in the plugin is a skill or an agent, and a skill that Claude may start', () => {
+  const names = new Map<string, string>();
+  for (const file of new Bun.Glob('**/*.{md,js}').scanSync(PLUGIN))
+    for (const [, name] of readFileSync(join(PLUGIN, file), 'utf8').matchAll(/essentials:([a-z][a-z-]*)/g)) names.set(name, file);
+  expect(names.size).toBeGreaterThan(5);
+  for (const [name, file] of names) {
+    if (agents.includes(`${name}.md`)) continue;
+    const skill = join(PLUGIN, 'skills', name, 'SKILL.md');
+    expect([file, name, existsSync(skill)]).toEqual([file, name, true]);
+    expect([file, name, front(skill).includes('disable-model-invocation: true')]).toEqual([file, name, false]);
+  }
+});

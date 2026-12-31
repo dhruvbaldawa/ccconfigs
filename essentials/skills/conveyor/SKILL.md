@@ -6,7 +6,7 @@ argument-hint: <milestone>
 
 # Conveyor
 
-Execute milestone $ARGUMENTS of the plan (PLAN.md, from technical-planning) slice by slice. Find design faults before building, review once in full, fix causes, and test the final result once. This skill explicitly authorizes the Workflow tool.
+Execute milestone $ARGUMENTS of the plan (PLAN.md, which the `essentials:technical-planning` skill writes) slice by slice. Find design faults before building, review once in full, fix causes, and test the final result once. This skill explicitly authorizes the Workflow tool.
 
 Names: plan → milestone (one /conveyor run, one `.conveyor/<milestone>/` folder) → slice (one review unit, 1–3 commits) → commit.
 
@@ -24,7 +24,7 @@ Not sure which it is → it is the user's.
 
 ## Seed
 
-1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, the `essentials:principles` skill, and `.conveyor/causes.md` if it exists. Run `bun <skill-dir>/scripts/open-items.ts`: it shows your open items, and what other sessions have open or running here. A cause listed there that this milestone could repeat becomes an expectation.
+1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, and `.conveyor/causes.md` if it exists. Invoke the `essentials:principles` skill unless its text is already in your context. Run `bun <skill-dir>/scripts/open-items.ts`: it shows your open items, and what other sessions have open or running here. A cause listed there that this milestone could repeat becomes an expectation.
 2. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
    - what will be true for the people who use it, and what is out of scope;
    - the direction it is a step towards;
@@ -45,7 +45,7 @@ Not sure which it is → it is the user's.
    - The commit tier passes on the base SHA.
    - A pre-commit hook runs the `Check:` command: `test -x "$(git rev-parse --git-path hooks/pre-commit)"` and read it. If not, stop and offer to install one.
    - Every command the slices need is allowed in `.claude/settings.json`. Otherwise list the missing ones and ask the user once. A permission prompt nobody sees stalls the run for hours.
-   - The skills that agents invoke by name are installed: simplify, and security-audit when the security reviewer takes part.
+   - The skills that agents invoke are installed: `simplify`, and `security-audit` when the security reviewer takes part.
    - You and the agents can write to the main checkout's `.conveyor/` without a permission prompt, also from another worktree.
    - Push access works: `git push --dry-run` to the integration target.
    - Record the integration target: branch, push destination, PR or direct.

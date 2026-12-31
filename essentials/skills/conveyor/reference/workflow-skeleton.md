@@ -28,7 +28,7 @@ Per slice:
 1. **Draft** (`draft:<id>:d1`): `essentials:implementer` leaves a draft uncommitted.
 2. **Design** (`design:<id>:d1`): `essentials:architect` approves it, or gives a direction for a second and last draft.
 3. **Implement** (`implement:<id>`): the builder finishes and commits it, with proof for each expectation id. Ids without proof go back once (`prove:<id>`).
-4. **Simplify** (`simplify:slice <id>`): `essentials:simplifier` runs the simplify skill and commits its edits.
+4. **Simplify** (`simplify:slice <id>`): `essentials:simplifier` invokes the `simplify` skill and commits its edits.
 5. **Review** (`review:<reviewer>:slice <id>:r1`): all reviewers, in parallel, on the whole slice. Finding ids come back as `<reviewer>:<id>`.
 6. **Rulings**: with findings, the run returns `needs-rulings`. Without, it goes on.
 7. **Fix and confirm** (`fix:slice <id>:r1`, then `review:…:r2`): `essentials:fixer` gets what blocks. The reviewers whose findings blocked then judge the fix commits only, with every earlier finding and ruling in view. What they report needs rulings again. There are at most two fixes, and the second is told to replace the approach. A ruling can change this for a round:
