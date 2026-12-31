@@ -1,0 +1,16 @@
+{
+  "description": "Gives a session its conveyor ledger back after a compaction or a resume",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.conveyor/ledger.md\"; if [ -f \"$f\" ]; then echo \"This project's ledger ($f), as it is now. It is newer than any summary of the conversation:\"; echo; cat \"$f\"; fi"
+          }
+        ]
+      }
+    ]
+  }
+}

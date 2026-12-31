@@ -1,11 +1,12 @@
 // ABOUTME: The orchestrator's bookkeeping: turns settings.json and rulings.md into what a run reads, and a run into a status or report.
 // ABOUTME: rulings.md is the only place a decision is written; everything else that needs one is generated from it here.
 // usage: bun conveyor.ts prepare <workspace>
-//        bun conveyor.ts status <workspace> <transcript dir>
-//        bun conveyor.ts report <workspace> <transcript dir>
+//        bun conveyor.ts status <workspace> [<transcript dir>]
+//        bun conveyor.ts report <workspace> [<transcript dir>]
+// The transcript dir is needed once: status and report remember it.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { join, resolve } from 'path';
+import { basename, join, resolve } from 'path';
 
 import { parseLines, readSteps, slicesOf, type Step } from './journal';
 
@@ -187,13 +188,22 @@ export function findingsOf(steps: Step[]): Finding[] {
   return out;
 }
 
-export function status(ws: string, dir: string): string {
+/** The run's transcript dir: the one given, which is kept, or the one kept last. A session that lost its memory has only the workspace. */
+function runDir(ws: string, given?: string): string {
+  const kept = join(ws, 'run.json');
+  if (given) writeFileSync(kept, JSON.stringify({ transcriptDir: resolve(given) }));
+  if (!existsSync(kept)) throw new Error('which run? Give its transcript dir once');
+  return JSON.parse(readFileSync(kept, 'utf8')).transcriptDir;
+}
+
+export function status(ws: string, given?: string): string {
+  const dir = runDir(ws, given);
   const { settings, rulings } = load(ws);
   const steps = readSteps(dir, settings.slices.map((s: any) => s.id));
   const started = slicesOf(steps);
   const { rulings: ruled, answers } = compile(rulings);
   const last = steps.at(-1);
-  const out = [settings.title ?? 'conveyor run', '', 'Slices:'];
+  const out = [settings.title ?? 'conveyor run', `Run: ${basename(dir)}, transcript dir ${dir}`, '', 'Slices:'];
   for (const s of settings.slices) {
     const run = started.find((x) => x.id === s.id);
     out.push(`- ${s.id}: ${!run ? 'not started' : run.done ? 'done' : 'in progress'}${run?.shas.length ? ', head ' + run.shas.at(-1) : ''}`);
@@ -202,7 +212,15 @@ export function status(ws: string, dir: string): string {
   const waiting = findingsOf(steps).filter((f) => !ruled[f.round]?.[f.id]);
   if (waiting.length) {
     out.push('', 'Findings that need a ruling. Put each line under its ruling, as Blocks or Waits:');
+    for (const round of new Set(waiting.map((f) => f.round))) {
+      const [, scope, n] = /^(.+):r(\d+)$/.exec(round)!;
+      if (+n > 1) out.push(`${+n - 1} fix${+n > 2 ? 'es' : ''} did not settle ${scope}: is it the same trouble again?`);
+    }
     for (const f of waiting) out.push(`- [${f.severity}] ${f.file}: ${f.summary.slice(0, 200)}`, `Waits: ${f.round} · ${f.id}`);
+  }
+  if (waiting.length) {
+    out.push('', 'If something blocks, a ruling can also ask for one or both of these ("After a fix" in SKILL.md):');
+    for (const round of new Set(waiting.map((f) => f.round))) out.push(`Architect: ${round}`, `Full review: ${round}`);
   }
   const asking = steps.filter((s) => ['question', 'blocked'].includes(s.result?.status) && !answers[s.label]);
   if (asking.length) {
@@ -232,7 +250,8 @@ function cost(dir: string, agentId: string) {
 }
 
 /** Writes a draft of the report's facts, which is too long to print into a session. The outcome, CI and what was not verified are the orchestrator's to write. */
-export function report(ws: string, dir: string): string {
+export function report(ws: string, given?: string): string {
+  const dir = runDir(ws, given);
   const { settings, rulings } = load(ws);
   const steps = readSteps(dir, settings.slices.map((s: any) => s.id));
   const started = slicesOf(steps);
@@ -279,8 +298,8 @@ if (import.meta.main) {
     status: () => status(resolve(ws), dir),
     report: () => report(resolve(ws), dir),
   };
-  if (!commands[command] || !ws || (command !== 'prepare' && !dir)) {
-    console.error('usage: bun conveyor.ts prepare <workspace> | status <workspace> <transcript dir> | report <workspace> <transcript dir>');
+  if (!commands[command] || !ws) {
+    console.error('usage: bun conveyor.ts prepare <workspace> | status <workspace> [<transcript dir>] | report <workspace> [<transcript dir>]');
     process.exit(2);
   }
   try {

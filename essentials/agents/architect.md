@@ -7,7 +7,7 @@ tools: Read, Grep, Glob, Bash, WebSearch, WebFetch
 omitClaudeMd: true
 skills:
   - essentials:principles
-  - essentials:conveyor-rules
+  - essentials:subagent-rules
 color: blue
 ---
 

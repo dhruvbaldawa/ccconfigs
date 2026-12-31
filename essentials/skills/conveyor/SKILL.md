@@ -24,7 +24,7 @@ Not sure which it is → it is the user's. If running something can settle a que
 
 ## Seed
 
-1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, the `essentials:principles` skill, and `.conveyor/causes.md` if it exists. A cause listed there that this milestone could repeat becomes an expectation.
+1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, the `essentials:principles` skill, and `.conveyor/ledger.md` and `.conveyor/causes.md` if they exist. A cause listed there that this milestone could repeat becomes an expectation.
 2. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
    - what will be true for the people who use it, and what is out of scope;
    - the direction it is a step towards;
@@ -63,12 +63,32 @@ Not sure which it is → it is the user's. If running something can settle a que
 | `settings.json` | you, at seed | the run's settings |
 | `workflow.js`, `about/` | `conveyor.ts prepare` | never edit these |
 
-What happened in the run is in its `journal.jsonl`. Don't keep a log or a state page of your own: ask the script.
+What happened in the run is in its `journal.jsonl`. Don't keep a log of it: ask the script.
 
 `bun <skill-dir>/scripts/conveyor.ts`:
 - `prepare <workspace>` checks `rulings.md`, writes the settings and rulings into `workflow.js`, and writes `about/<slice id>.md` for each slice and `about/milestone.md`. Run it before every launch and resume.
-- `status <workspace> <transcript dir>` says what is true now: the slices and their heads, the last step, and the findings and questions that wait for you, with the lines to rule on them.
-- `report <workspace> <transcript dir>` writes the facts of the final report to `report-draft.md`.
+- `status <workspace> [<transcript dir>]` says what is true now: the slices and their heads, the last step, and the findings and questions that wait for you, with the lines to rule on them. Give the transcript dir once, right after the launch; it is remembered with the run's id.
+- `report <workspace> [<transcript dir>]` writes the facts of the final report to `report-draft.md`.
+
+## The ledger
+
+`.conveyor/ledger.md` holds what must outlive this conversation and belongs to no single run. A long session is compacted many times, and a summary loses things. After a compaction or a resume a hook gives you the ledger; in a new session, read it. Then run `status` for the milestone it names, and read that milestone's `rulings.md`. Trust these over the summary.
+
+```text
+## Now
+M6 is running: .conveyor/m6
+
+## Decisions
+- D4 · user · 2026-05-12 · Every release goes out on a Tuesday. Support is staffed then.
+
+## Follow-ups
+- F12 · waits for: the user · Which of the two names do we keep?
+- F13 · waits for: M6 merged · Open the page to everyone. From M6-R7.
+```
+
+- **Decisions**: those that hold beyond one milestone, or were made outside a run. A decision about the current milestone is a ruling. Once it is in the project's own documents, delete it here.
+- **Follow-ups**: everything promised, postponed or asked for and not done, with what it waits for. At Finish, the clean-up list becomes one line that points to the report. Delete a line when it is done. Only the user drops one that isn't.
+- Write it down when it comes up, before you go on, since a compaction gives no warning. Keep only what is still true, so that it stays about a page.
 
 ## Launch
 
@@ -127,12 +147,26 @@ Full review: slice s2:r1
 - `Applies` names the slices whose agents must know it. Leave it out when another slice might need it too: a slice you forget never sees the ruling.
 - `Blocks` and `Waits` take one finding a line. `status` prints each line ready to use, as `Waits`: change it where the finding blocks.
 - `Answers` names the call that waits for this ruling, one a line. That agent gets the ruling and its reason.
-- `Architect` has the architect look at that round's findings together before the fix, and the fixer follows its direction. Ask for it when findings share a cause you can't name, when the same trouble comes back, or when the tests can't pin the behaviour down. After two fixes that did not hold, it is what allows another one.
-- `Full review` has every reviewer judge the whole slice again after that round's fix, instead of only the fix commits by those whose findings blocked. Ask for it when the fix changes the design or reaches far beyond the findings.
+- `Architect` and `Full review` name a round and change what happens after its ruling: see below.
 - The reason cites a principle by name, or a goal from `DESIGN.md`.
 - Never edit a ruling: finished work may rest on it. To change course write a new one that `Replaces` it. The old one then no longer reaches new agents.
 - A reviewer may challenge a ruling with new evidence. Raising it again without any is settled by the same ruling.
 - Ruling ids stay in the workspace, never in code or commit messages.
+
+### After a fix
+
+You decide how much looking a round's fix gets. Decide it with the ruling, before you resume: the fix starts right after.
+
+| What you see | What to ask for |
+|---|---|
+| Nothing blocks | Nothing. The run goes on without another round. |
+| Separate mistakes, each with a clear cause | Nothing. The reviewers whose findings blocked judge the fix commits. |
+| Several findings with one cause you can't name, the same trouble again, or behaviour the tests can't pin down | `Architect`: it looks at the findings together before the fix, and the fixer follows its direction. |
+| The fix will change the design, an interface or a data shape, or reach files the findings don't name | `Full review`: afterwards every reviewer judges the whole slice again. |
+| The architect is likely to turn the design around | Both. |
+| Two fixes did not hold | `Architect`. Without it the run stops here. |
+
+A full review costs about as much as the first one, so don't ask for it to feel safe: the milestone review still sees everything. If a fix turns out bigger than you expected, ask for `Full review` in the ruling on the next round.
 
 ## Messaging
 
@@ -164,7 +198,7 @@ Write a ruling, usually one that `Answers` the call that should hear it, then `p
 1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id> · <check, once it has one>`. That file is kept across milestones. For a cause seen twice, use the first that fits: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
    - Prove the check: put the original mistake back and see it caught.
    - Propose it to the user as its own change, outside the milestone's commits.
-2. **Move lasting rulings** to the project's `DESIGN.md`, as a proposed change.
+2. **Move lasting rulings** and ledger decisions to the project's `DESIGN.md`, as a proposed change, and bring the ledger up to date.
 3. **Report**, outcome first, in complete sentences. `conveyor.ts report` drafts everything below except CI status and what was not verified:
    - slices with their commit SHAs, and each expectation with its proof;
    - your rulings, listed apart from the user's;

@@ -6,7 +6,7 @@ tools: Read, Edit, Write, Bash, Grep, Glob, ToolSearch, SendMessage
 omitClaudeMd: true
 skills:
   - essentials:principles
-  - essentials:conveyor-rules
+  - essentials:subagent-rules
 color: orange
 ---
 
@@ -26,7 +26,7 @@ You fix the findings on one slice that the orchestrator ruled as blocking. Each 
 
 **Fix each cause** as its own NEW commit. For each:
 1. Reproduce it first, with a test that fails. Keep the failing tail for `proof` under the finding id. Where no test can show it (docs, wording), quote the wrong line instead.
-2. Make the fix, and commit only its files as the conveyor rules say.
+2. Make the fix, and commit only its files as the subagent rules say.
 
 **Report** through the schema:
 - `status`: `committed` | `question` | `blocked`

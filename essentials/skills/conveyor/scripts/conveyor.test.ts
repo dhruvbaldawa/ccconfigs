@@ -223,6 +223,28 @@ describe('a run from start to report', () => {
     expect(part('Time and tokens')).toContain('| implement:s1 | 1.5 | 7 | 5 |');
   });
 
+  test('status remembers the run, so a session that lost its memory needs only the workspace', () => {
+    const ws = workspace(), dir = tempDir();
+    expect(() => status(ws)).toThrow('which run');
+    expect(status(ws, dir)).toContain('- s1: not started');
+    writeFileSync(join(dir, 'journal.jsonl'), JSON.stringify(started('implement:s1')));
+    expect(status(ws)).toContain('Last step: implement:s1, running');
+    expect(status(ws)).toContain(`Run: ${dir.split('/').at(-1)}, transcript dir ${dir}`);
+    report(ws);
+    expect(readFileSync(join(ws, 'report-draft.md'), 'utf8')).toContain('| implement:s1 |');
+  });
+
+  test('where findings wait, status names what a ruling can ask for, and says when a fix did not hold', () => {
+    const ws = workspace(), dir = tempDir();
+    const journal = (round: number) => writeFileSync(join(dir, 'journal.jsonl'),
+      [started(`review:senior:slice s1:r${round}`), result(`review:senior:slice s1:r${round}`, { findings: [finding('a')] })].map((x) => JSON.stringify(x)).join('\n'));
+    journal(1);
+    expect(status(ws, dir)).toContain('Architect: slice s1:r1\nFull review: slice s1:r1');
+    expect(status(ws, dir)).not.toContain('did not settle');
+    journal(2);
+    expect(status(ws, dir)).toContain('1 fix did not settle slice s1');
+  });
+
   test('a question shows with its label until a ruling answers it', () => {
     const ws = workspace(), dir = tempDir();
     writeFileSync(join(dir, 'journal.jsonl'), [started('implement:s1'), result('implement:s1', { status: 'question', summary: 'unsure', questions: ['Which one?'] })].map((x) => JSON.stringify(x)).join('\n'));

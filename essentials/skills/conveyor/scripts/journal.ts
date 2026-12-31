@@ -1,7 +1,7 @@
 // ABOUTME: Reads a Workflow run's journal.jsonl as the steps that count now: label, agent, result.
 // ABOUTME: Knows which slice a step belongs to, which slices are done, and what their commits are.
 
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 
 export interface Step {
@@ -56,7 +56,8 @@ export function stepsOf(entries: any[], sliceIds: string[]): Step[] {
 }
 
 export function readSteps(dir: string, sliceIds: string[]): Step[] {
-  return stepsOf(parseLines(readFileSync(join(dir, 'journal.jsonl'), 'utf8')), sliceIds);
+  const journal = join(dir, 'journal.jsonl'); // not there until the first step starts
+  return stepsOf(existsSync(journal) ? parseLines(readFileSync(journal, 'utf8')) : [], sliceIds);
 }
 
 const SLICE_LABELS = [

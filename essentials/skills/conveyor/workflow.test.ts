@@ -130,6 +130,7 @@ describe('the flow', () => {
     for (const c of calls) {
       const id = /[: ](s\d)(:|$)/.exec(c.label)?.[1] ?? 'milestone';
       expect(c.prompt).toContain(`about/${id}.md: what this is for`);
+      expect(c.prompt).toContain('Nobody can answer you while you work');
     }
   });
 

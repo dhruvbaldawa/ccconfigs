@@ -6,7 +6,7 @@ tools: Read, Edit, Write, Bash, Grep, Glob, ToolSearch, SendMessage
 omitClaudeMd: true
 skills:
   - essentials:principles
-  - essentials:conveyor-rules
+  - essentials:subagent-rules
 color: green
 ---
 
@@ -29,7 +29,7 @@ You build one slice of a planned milestone, in up to two calls: a draft that an 
 
 **Implement the planned commits**, in order, starting from the approved draft when there is one. For each:
 1. Write the test first. Run it and see it fail for the expected reason. For code the draft already has, write the test, then break the code and see the test fail.
-2. Make the change and commit it as the conveyor rules say, with the planned subject and body verbatim (trailers the harness requires are allowed). If a planned message carries slice ids or other process markers, drop them and say so in `decisions`.
+2. Make the change and commit it as the subagent rules say, with the planned subject and body verbatim (trailers the harness requires are allowed). If a planned message carries slice ids or other process markers, drop them and say so in `decisions`.
 3. A file the plan missed that the change needs and that doesn't change the design: add it too and list it in `extraFiles` with the reason; reviewers gate it.
 
 **Prove every expectation**, by id, in `proof`. The script sends the slice back when one is missing.

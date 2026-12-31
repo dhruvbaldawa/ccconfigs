@@ -127,8 +127,10 @@ const answered = key => (ANSWERS[key] || []).length
 // What the current work is for and the rulings that apply to it. The prompt only names the file: a new ruling must not
 // change the prompt of a step that already ran, or a resume would run it again.
 let about = 'about/milestone.md'
+const RUN = 'Nobody can answer you while you work: return what needs a decision as a question or a finding. The workspace files are the orchestrator\'s; reviewers may add scratch files. ' +
+  'Facts and decisions you return go to every later agent, so give only what they need, one line each.\n'
 const prompt = (body, label) => (STANDARDS ? STANDARDS + '\n' : '') +
-  'Workspace: ' + WS + ' (read context.md there first, then ' + about + ': what this is for and the rulings that apply). Commit tier: ' + CHECK + '\n' + body + carried() + answered(label)
+  'Workspace: ' + WS + ' (read context.md there first, then ' + about + ': what this is for and the rulings that apply). Commit tier: ' + CHECK + '\n' + RUN + body + carried() + answered(label)
 
 // ---- live status: one narrator line per step, so the run reads as what it is doing ----
 const short = sha => (sha || '').slice(0, 7)
