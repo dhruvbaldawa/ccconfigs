@@ -1,8 +1,10 @@
-// ABOUTME: Watches a conveyor Workflow transcript dir and prints one line per new event (started/finished/stall/long).
+// ABOUTME: Watches a conveyor Workflow transcript dir and prints what the orchestrator acts on: stall, long, slice-done.
 // ABOUTME: Runs under Monitor and never exits; state persists across the Monitor's 30-min relaunches (the cache heartbeat).
 
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { join } from 'path';
+
+import { parseLines, slicesOf, stepsOf } from './journal';
 
 // Default state file name, kept inside the transcript dir so each run has its own.
 export const STATE_FILE = '.watch-run-state.json';
@@ -31,23 +33,10 @@ export interface AgentScan {
 
 export interface RunState {
   journal: JournalState;
+  // slices that are done, with their last commit
+  slices: { id: string; head: string }[];
   agents: Map<string, AgentScan>; // agentId -> scan
   labels: Map<string, string>; // agentId -> label
-}
-
-/** Parses JSONL text into objects, skipping blank, malformed, or partial lines. */
-export function parseLines(text: string): any[] {
-  const out: any[] = [];
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const v = JSON.parse(line);
-      if (v && typeof v === 'object') out.push(v);
-    } catch {
-      // partial trailing line or garbage: skip, the next poll sees the completed line
-    }
-  }
-  return out;
 }
 
 /** Folds journal.jsonl entries into started/finished state keyed by the journal key. */
@@ -132,13 +121,14 @@ export interface Emitted {
   finished: Set<string>;
   stalls: Set<string>; // tool_use ids
   long: Set<string>; // agent ids
+  slices: Set<string>; // "<slice id> <head>", so a slice whose head moves is told again
   // agentId or journal key -> label used on the first line printed for it, so
   // a meta file appearing later can't rename an agent mid-run
   labels: Map<string, string>;
 }
 
 export function newEmitted(): Emitted {
-  return { started: new Set(), finished: new Set(), stalls: new Set(), long: new Set(), labels: new Map() };
+  return { started: new Set(), finished: new Set(), stalls: new Set(), long: new Set(), slices: new Set(), labels: new Map() };
 }
 
 /** Serializes Emitted to JSON text for the state file. */
@@ -148,6 +138,7 @@ export function serializeEmitted(e: Emitted): string {
     finished: [...e.finished],
     stalls: [...e.stalls],
     long: [...e.long],
+    slices: [...e.slices],
     labels: [...e.labels],
   });
 }
@@ -161,6 +152,7 @@ export function deserializeEmitted(text: string): Emitted {
       finished: new Set(v.finished),
       stalls: new Set(v.stalls),
       long: new Set(v.long),
+      slices: new Set(v.slices),
       labels: new Map(v.labels),
     };
   } catch {
@@ -200,6 +192,13 @@ export function diffEvents(emitted: Emitted, next: RunState, t: Thresholds): str
     }
   }
 
+  for (const { id, head } of next.slices) {
+    const slice = `${id} ${head}`;
+    if (emitted.slices.has(slice)) continue;
+    emitted.slices.add(slice);
+    lines.push(`slice-done ${slice}`);
+  }
+
   for (const [agentId, scan] of [...next.agents].sort(([a], [b]) => a.localeCompare(b))) {
     if (finishedAgents.has(agentId)) continue;
     // resolved lazily: a label is pinned only when a line is actually printed
@@ -226,8 +225,10 @@ function readText(path: string): string {
 }
 
 /** Reads the whole transcript dir into a RunState. */
-export function readRun(dir: string, nowMs: number, t: Thresholds): RunState {
-  const journal = parseJournal(parseLines(readText(join(dir, 'journal.jsonl'))));
+export function readRun(dir: string, nowMs: number, t: Thresholds, sliceIds: string[] = []): RunState {
+  const entries = parseLines(readText(join(dir, 'journal.jsonl')));
+  const journal = parseJournal(entries);
+  const slices = slicesOf(stepsOf(entries, sliceIds)).filter((s) => s.done && s.shas.length).map((s) => ({ id: s.id, head: s.shas.at(-1)! }));
   const journalLabels = new Map<string, string>();
   for (const s of journal.started.values()) {
     if (s.agentId && s.label) journalLabels.set(s.agentId, s.label);
@@ -241,10 +242,14 @@ export function readRun(dir: string, nowMs: number, t: Thresholds): RunState {
   } catch {
     files = [];
   }
+  // A step that ran again leaves its first agent without an answer for ever: only the last one of a label can stall.
+  const latest = new Map([...journal.started.values()].map((s) => [s.label, s.agentId]));
   for (const f of files) {
     const m = /^agent-(.+)\.jsonl$/.exec(f);
     if (!m) continue;
     const agentId = m[1];
+    const label = journalLabels.get(agentId);
+    if (label && latest.get(label) !== agentId) continue;
     agents.set(agentId, scanTranscript(parseLines(readText(join(dir, f))), nowMs, t));
   }
   const ids = new Set<string>([...agents.keys(), ...journalLabels.keys()]);
@@ -257,17 +262,30 @@ export function readRun(dir: string, nowMs: number, t: Thresholds): RunState {
     }
     labels.set(agentId, labelFor(agentId, description, journalLabels.get(agentId)));
   }
-  return { journal, agents, labels };
+  return { journal, slices, agents, labels };
 }
 
-function parseArgs(argv: string[]): { dir: string; t: Thresholds; pollMs: number; statePath: string } {
+function parseArgs(argv: string[]): { dir: string; t: Thresholds; pollMs: number; statePath: string; quiet: string[]; sliceIds: string[]; branches: Record<string, string> } {
   const opts: Record<string, number> = { 'stall-min': 10, 'long-turns': 150, 'long-ctx': 250000, 'poll-ms': 5000 };
   let dir = '';
   let statePath = '';
+  let all = false;
+  let sliceIds: string[] = [];
+  let branches: Record<string, string> = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--')) {
       const name = a.slice(2);
+      if (name === 'all') {
+        all = true;
+        continue;
+      }
+      if (name === 'slices') {
+        const { slices } = JSON.parse(readFileSync(argv[++i] ?? '', 'utf8'));
+        sliceIds = slices.map((s: any) => s.id);
+        branches = Object.fromEntries(slices.filter((s: any) => s.branch).map((s: any) => [s.id, s.branch]));
+        continue;
+      }
       if (name === 'state') {
         statePath = argv[++i] ?? '';
         if (!statePath || statePath.startsWith('--')) {
@@ -286,7 +304,7 @@ function parseArgs(argv: string[]): { dir: string; t: Thresholds; pollMs: number
   }
   if (!dir) {
     console.error(
-      'usage: bun watch-run.ts <transcriptDir> [--stall-min 10] [--long-turns 150] [--long-ctx 250000] [--poll-ms 5000] [--state <file>]',
+      'usage: bun watch-run.ts <transcriptDir> [--stall-min 10] [--long-turns 150] [--long-ctx 250000] [--poll-ms 5000] [--state <file>] [--slices <settings.json>] [--all]',
     );
     process.exit(2);
   }
@@ -295,6 +313,10 @@ function parseArgs(argv: string[]): { dir: string; t: Thresholds; pollMs: number
     t: { stallMs: opts['stall-min'] * 60000, longTurns: opts['long-turns'], longCtx: opts['long-ctx'] },
     pollMs: opts['poll-ms'],
     statePath: statePath || join(dir, STATE_FILE),
+    // The orchestrator wakes for every line, so what it does nothing about stays unsaid.
+    quiet: all ? [] : ['started ', 'finished ', 'long '],
+    sliceIds,
+    branches,
   };
 }
 
@@ -314,7 +336,7 @@ export function saveEmitted(statePath: string, emitted: Emitted): void {
 }
 
 async function main(): Promise<void> {
-  const { dir, t, pollMs, statePath } = parseArgs(process.argv.slice(2));
+  const { dir, t, pollMs, statePath, quiet, sliceIds, branches } = parseArgs(process.argv.slice(2));
   const emitted = deserializeEmitted(readText(statePath));
   let saidWaiting = false;
   for (;;) {
@@ -322,8 +344,8 @@ async function main(): Promise<void> {
       if (!saidWaiting) console.log(`waiting ${dir}`);
       saidWaiting = true;
     } else {
-      const lines = diffEvents(emitted, readRun(dir, Date.now(), t), t);
-      for (const line of lines) console.log(line);
+      const lines = diffEvents(emitted, readRun(dir, Date.now(), t, sliceIds), t);
+      for (const line of lines) if (!quiet.some((q) => line.startsWith(q))) console.log([line, line.startsWith('slice-done ') && branches[line.split(' ')[1]]].filter(Boolean).join(' '));
       if (lines.length) saveEmitted(statePath, emitted);
     }
     await Bun.sleep(pollMs);

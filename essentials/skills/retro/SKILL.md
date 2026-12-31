@@ -1,8 +1,7 @@
 ---
 name: retro
-description: Conduct a retrospective on a coding session and suggest improvements to the agent's environment. Use when the user asks for a retro, or wants to know what would make future agent runs go better.
-argument-hint: "Which session? (defaults to the current one)"
-disable-model-invocation: true
+description: Conduct a retrospective on a coding session and suggest improvements to the agent's environment. Use when the user asks for a retro, wants to know what would make future agent runs go better, or a workflow run ends.
+argument-hint: "Which session or conveyor workspace? (defaults to the current session)"
 ---
 
 The user has asked for a **retrospective**. You are suggesting improvements to the coding agent's **environment** to improve future runs.
@@ -12,6 +11,7 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 1. Read Claude Code's guidance on instruction files (https://code.claude.com/docs/en/memory and https://code.claude.com/docs/en/best-practices) so your suggestions follow it: only what Claude can't infer from the code, rules with no exceptions as hooks or deny rules, part-of-codebase rules as path-scoped rules, procedures as skills.
 
 2. Read the primary sources for the session the user specifies. This may mean searching through session logs on this machine. If the user doesn't specify a session, default to the current one.
+   For a conveyor workspace they are its `numbers.json`, `rulings.md` and `report-draft.md`; open an agent's transcript only for a step that stands out. Return the candidates to the conveyor skill, which says what you change yourself and what goes to the user.
 
 3. Look for candidates for improvement in these categories.
 

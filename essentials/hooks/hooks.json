@@ -1,0 +1,28 @@
+{
+  "description": "Tells every subagent to load its rules, and after a compaction tells a session where its open items and conveyor runs are",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v bun >/dev/null || exit 0; bun \"$CLAUDE_PLUGIN_ROOT/skills/conveyor/scripts/open-items.ts\" hook",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"Before you start, invoke the `essentials:subagent-rules` skill, unless its text is already in your context. Its argument is `committing` if you will commit, `reviewing` if you judge somebody'\\''s work, and otherwise nothing. If you can'\\''t invoke skills, go on without it, and never wait more than 4 minutes at once.\"}}'",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

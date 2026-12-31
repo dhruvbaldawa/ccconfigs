@@ -18,7 +18,7 @@ Human-readable, version control friendly, no compilation required. Skills are st
 
 ## Reference subdirectories
 
-Complex skills (debugging, conveyor, codebase-design, prototype, teach) include `reference/` directories with supporting materials that provide deeper context without cluttering the main skill file. Following best practices: keep SKILL.md under 500 lines, move examples and detailed patterns to reference files.
+Complex skills (debugging, conveyor, improve-codebase-architecture, prototype, teach) include `reference/` directories with supporting materials that provide deeper context without cluttering the main skill file. Following best practices: keep SKILL.md under 500 lines, move examples and detailed patterns to reference files.
 
 ## Conversation-driven workflow (writing plugin)
 

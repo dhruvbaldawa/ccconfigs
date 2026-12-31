@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 Write a handoff document summarising the current conversation so a fresh agent can continue the work. Save it to the OS temporary directory (`$TMPDIR`, falling back to `/tmp`) — never the current workspace. Report the absolute path.
 
-Include a **suggested skills** section naming the skills the next agent should invoke, and why.
+Include a **suggested skills** section naming the skills the next agent should invoke, each by its full name (`essentials:debugging`, not "debugging"), and when.
 
 Do not duplicate content already captured in other artifacts — specs, plans, task files, ADRs, issues, commits, diffs. Reference them by path or URL instead. The handoff is a pointer document plus the reasoning that isn't written down anywhere else.
 

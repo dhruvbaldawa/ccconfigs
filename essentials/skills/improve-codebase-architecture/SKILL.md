@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Surface architectural friction and propose **deepening opportunities** — refactors that turn shallow modules into deep ones. The aim is testability and AI-navigability.
 
-This skill is built on a shared design vocabulary: read the `essentials:codebase-design` skill for the terms (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and its principles (the deletion test, "the interface is the test surface", "one adapter = hypothetical seam, two = real"). Use those terms exactly in every suggestion — don't drift into "component," "service," "API," or "boundary."
+This skill is built on a shared design vocabulary: read [reference/vocabulary.md](reference/vocabulary.md) for the terms (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and its principles (the deletion test, "the interface is the test surface", "one adapter = hypothetical seam, two = real"). Use those terms exactly in every suggestion — don't drift into "component," "service," "API," or "boundary."
 
 ## Process
 
@@ -48,7 +48,7 @@ For each candidate, render a card with:
 
 End the report with a **Top recommendation** section: which candidate you'd tackle first and why.
 
-**Use the project's own vocabulary for the domain, and the `essentials:codebase-design` vocabulary for the architecture.** If the codebase calls it an "Order," talk about "the Order intake module" — not "the FooBarHandler," and not "the Order service."
+**Use the project's own vocabulary for the domain, and the [design vocabulary](reference/vocabulary.md) for the architecture.** If the codebase calls it an "Order," talk about "the Order intake module" — not "the FooBarHandler," and not "the Order service."
 
 **ADR conflicts**: if a candidate contradicts an existing ADR, only surface it when the friction is real enough to warrant revisiting the ADR. Mark it clearly in the card (e.g. a warning callout: _"contradicts ADR-0007 — but worth reopening because…"_). Don't list every theoretical refactor an ADR forbids.
 
@@ -64,7 +64,7 @@ Once the user picks a candidate, run the `essentials:grill-me` skill to walk the
 
 Two side effects happen inline as decisions crystallize:
 
-- **Want to explore alternative interfaces for the deepened module?** Use the design-it-twice parallel sub-agent pattern in the `essentials:codebase-design` skill.
+- **Want to explore alternative interfaces for the deepened module?** Use the parallel sub-agent pattern in [reference/design-it-twice.md](reference/design-it-twice.md). For deepening a cluster given its dependencies, see [reference/deepening.md](reference/deepening.md).
 - **User rejects the candidate with a load-bearing reason?** Offer an ADR, framed as: _"Want me to record this as an ADR so future architecture reviews don't re-suggest it?"_ Only offer when the reason would actually be needed by a future explorer to avoid re-suggesting the same thing — skip ephemeral reasons ("not worth it right now") and self-evident ones.
 
 ---

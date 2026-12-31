@@ -1,57 +1,72 @@
 # Conveyor workflow script
 
-The script is `../workflow.js`. At seed, copy it to `.conveyor/<milestone>/workflow.js`, changing only `meta.name` to `'<milestone> · <milestone title>'`, and write `args.json` beside it. Launch with `Workflow({scriptPath: '.conveyor/<milestone>/workflow.js', args})`. Never pass the script inline, and never edit the copy after launch. To change course, change `args` and resume with `scriptPath` + `resumeFromRunId`. Resume replays the longest unchanged prefix of agent calls from cache; the first call whose prompt changed, and every call after it, runs live. Put answers in `answers`, keyed by the label of the call that asked (appended at the end of that one prompt), never in `standards` (the start of every prompt).
+The script is `../workflow.js`. SKILL.md says how to copy, launch and resume it. This file defines its settings, its flow and what it returns.
 
-## args
+## settings.json
+
+`conveyor.ts prepare` adds `workspace`, `rulings`, `answers` and `rounds` and writes it all into the settings block of the copy.
 
 | Field | Meaning |
 |---|---|
-| `workspace` | Absolute path to `.conveyor/<milestone>`. Agents read `context.md` there first. |
-| `baseSha` | The commit the milestone starts from. The first slice's range starts here, and the milestone-end review covers `baseSha..head`. |
-| `slices` | `[{ id, title?, planExcerpt, commits: [{ files, message }] }]`, in order. `title` (a few words) names the slice's phase group and status line; without it, the first commit subject minus its conventional prefix does. The phase name is part of every agent call's options, so treat `title` like the rest of a slice: set it at seed and never change it before a resume, or that slice and everything after it re-run. Each slice has 1–3 commits. Messages describe the change only: no slice ids or other process markers. |
+| `title` | The run's name in /workflows, `<milestone> · <a few words>`. Used once, when the copy is made. |
+| `repo` | Absolute path of the checkout the agents work in, usually a worktree of its own. |
+| `baseSha` | The commit the milestone starts from. |
+| `slices` | `[{ id, title?, planExcerpt, commits: [{ files, message }], expectations: [{ id, text }], draft?, branch?, head? }]`, in order. Each needs at least one expectation, and expectation ids are unique in the milestone. `draft: false` skips the draft and its design review. `branch` is where the slice is pushed; the watcher prints it. `head` is the last commit of a slice that an earlier run finished: the run skips it. `title` names the slice's phase group, which is part of every agent call, so never change it before a resume. An id names a file, so it has only letters, digits, dots, dashes and underscores. |
 | `checkCommand` | The commit tier, the repo CLAUDE.md `Check:` line. The pre-commit hook runs it; the script never does. |
-| `runCheck` | Optional. The run tier, the `Run check:` line. Runs once at milestone end as `rtk proxy sh -c '<runCheck>'`, so a compound command runs whole. Red → fixer with the last 80 lines as a `run-check-red` finding → run again. Ends red at `roundsCap` (3 rounds with `'until-approved'`), when the same failure comes back, or when the fixer commits nothing. Without a milestone review, the slice reviewers (and a per-slice security-audit) review the fix commits. Fixes made by a review after the run check are not run through it again; CI after push covers them. |
-| `reviewers` | Non-empty subset of `['senior', 'test']`. |
-| `reviewCover` | `'slice'`, `'slice+milestone'` or `'milestone'`: when the reviewers run. |
-| `skills` | `{ simplify?: [...], 'security-audit'?: [...] }`, each a list of `'slice'` and/or `'milestone'`. |
-| `roundsCap` | Review rounds per scope: a positive integer, or `'until-approved'` (no cap; no-progress and aging still end a loop). Never defaulted: a missing cap is `invalid-args`. |
-| `answers` | Optional. `{ <agent label>: [answer, ...] }`, e.g. `'implement:s2'`, `'fix:slice s1:r2'`, `'review:senior:slice s1:r2'`, `'run-check:r1'`. Appended at the end of that one prompt, after the carried facts, so every earlier call replays from cache. A `question` exception names its `answerKey`; for other exceptions, key the answer to the call that should hear it (see Lever below). |
+| `runCheck` | Optional. The run tier, the `Run check:` line. Runs as `rtk proxy sh -c '<runCheck>'`, so a compound command runs whole. |
+| `reviewers` | `[{ name, agent, slices? }]`: a one-word name, the agent type to run, and the ids of the slices it reviews. Without `slices` it reviews every slice, and every slice needs a reviewer. All of them do the milestone review. Every reviewer gets the same prompt and returns findings in the same form; what is special about one is in its agent. For example `{ name: 'senior', agent: 'essentials:senior-engineer-reviewer' }`, `{ name: 'test', agent: 'essentials:test-reviewer' }`, `{ name: 'security', agent: 'essentials:security-reviewer', slices: ['s2'] }`. |
 | `standards` | Optional, short orchestrator-specific notes. The agent definitions hold the standards. |
+
+From `rulings.md`, a run gets:
+- `rulings`: `{ '<scope>:r<round>': { '<finding id>': { blocks, ruling } } }`, from `Blocks` and `Waits` lines such as `slice s1:r1 · senior:x` or `milestone:r2 · test:y`. A round needs one for each finding it returned.
+- `answers`: `{ '<agent label>': [answer, ...] }`, from `Answers` lines such as `design:s2:d1`, `fix:slice s1:r2` or `review:senior:slice s1:r2`. Appended at the end of that one prompt.
+- `Cause` and `Check` lines stay out of the run. `conveyor.ts` reads them from the `rulings.md` of every milestone.
+- `rounds`: `{ '<scope>:r<round>': { architect?, full? } }`, from `Architect` and `Full review` lines.
+- `about/<slice id>.md` and `about/milestone.md`: the rulings in force. Every prompt names the file, so a new ruling changes no prompt.
 
 ## Flow
 
-Per slice, in order:
-1. **Implement**: `essentials:implementer` commits the planned commits through the hook.
-2. **Simplify** (if `skills.simplify` includes `'slice'`): a default subagent runs the simplify skill on the slice's range and commits its edits through the hook.
-3. **Review** (if `reviewCover` includes slices): the reviewers, plus security-audit if `'slice'`, run in parallel on the slice's commit range plus the last hook log. Security-audit runs as a default subagent returning the same verdict schema. A reviewer that returns nothing is a `reviewers-null` exception.
-4. **Fix**: `essentials:fixer` gets exactly the blocking findings and makes new commits, then the rejecting reviewers re-review the fix commits, each with its own prior findings. Approvals carry unless the fixer's `extraFiles` go beyond the findings' files (workspace paths and absolute or relative spellings of a finding's file don't count; a different file with a similar name does), which brings every reviewer back at full depth.
-
-Each step also emits one status line through `log()`, prefixed with where the run is (`s2 (2/4) · review r1 (senior, test)`, `milestone end · run check r1`, `… · stopped: question (answer key implement:s2)`). Status lines are not agent calls, so they never affect the resume cache.
+Per slice:
+1. **Draft** (`draft:<id>:d1`): `essentials:implementer` leaves a draft uncommitted.
+2. **Design** (`design:<id>:d1`): `essentials:architect` approves it, or gives a direction for a second and last draft.
+3. **Implement** (`implement:<id>`): the builder finishes and commits it, with proof for each expectation id. Ids without proof go back once (`prove:<id>`).
+4. **Simplify** (`simplify:slice <id>`): `essentials:simplifier` invokes the `simplify` skill and commits its edits.
+5. **Review** (`review:<reviewer>:slice <id>:r1`): all reviewers, in parallel, on the whole slice. Finding ids come back as `<reviewer>:<id>`.
+6. **Rulings**: with findings, the run returns `needs-rulings`. Without, it goes on.
+7. **Fix and confirm** (`fix:slice <id>:r1`, then `review:…:r2`): `essentials:fixer` gets what blocks. The reviewers whose findings blocked then judge the fix commits only, with every earlier finding and ruling in view, and name each finding that is gone. What they report needs rulings again. There are at most two fixes, and the second is told to replace the approach. A ruling can change this for a round:
+   - `Architect` (`consult:slice <id>:r1`): `essentials:architect` looks at what blocks before the fix, and the fixer gets its direction. With it, a third or later fix is allowed.
+   - `Full review`: after the fix, every reviewer judges the whole slice again.
 
 At milestone end:
-1. The run check, with its fix loop, and a review of its fix commits when no milestone review follows.
-2. Simplify, if `'milestone'`.
-3. The milestone review, if `reviewCover` includes the milestone, plus security-audit if `'milestone'`, with the same fix loop.
+1. **Review** of all commits (`review:<reviewer>:milestone:r1`), in the same loop, with every finding already ruled on in view. Left out when there is one slice, every reviewer saw it whole, and nothing was fixed since.
+2. **Run check** (`run-check:r1`), last. Red → fix, at most twice, and run again. Once green, commits no reviewer has seen are reviewed (`run-check fixes 1`), and if that review changes anything the check runs again. So the last check is always on the final head.
 
-Facts and decisions from every result are appended at the END of later prompts, so the shared prefix stays cacheable.
+After the run, the orchestrator looks back (`finish.md`) and shifts left what came up twice. The script finds it, so nobody has to remember it:
+
+```text
+a ruling that blocks names its Cause ──► report and retro: twice, or past its check?
+      ▲                                        └► a check, proven on the old mistake ──► ruling with Check: off the list
+      │                                                                                          │
+      └── next milestone: a cause that could come back becomes an expectation ◄── comes up again ┘
+```
+
+Prompts keep what is stable first and what changes last: the workspace, the task, then findings and rulings, facts, and answers.
 
 ## Returns
 
-- `{ status: 'complete', done, head, runCheck, milestone, facts, decisions }`: `runCheck` holds the run check's rounds, its review rounds, open reservations and extra files.
-- or `{ status: 'exception', kind, …, done, facts, decisions }`
-
-Every return carries `done`, `head`, `facts` and `decisions` for the orchestrator to record. Exception kinds:
+- `{ status: 'complete', done, head, runCheck, milestone }`. `done[].open`, `milestone.open` and `runCheck.open` hold the findings that did not block, with their rulings.
+- or `{ status: 'exception', kind, slice?, …, done, head }`:
 
 | Kind | Meaning | Lever on resume |
 |---|---|---|
-| `invalid-args` | Bad or inconsistent args (including no reviewers, an answer that is not a list of strings, simplify at milestone end without milestone reviewers, or security-audit per slice with milestone-only review). Nothing launched. | Fix args and launch. |
-| `question` | An implementer or fixer needs an answer before building. | `answers[answerKey]`. |
-| `implementer-blocked`, `fixer-blocked`, `simplify-blocked` | 3 failed attempts, a missing hook, or a dirty tree after a commit. Commits an attempt made past `head` stay; a re-run starts from `git log`. | Answer the blocked call by its label (`implement:<id>`, `fix:…`, `simplify:<scope>`). After fixing the environment, record it in Environment facts AND key an answer such as `environment fixed: <what>` to that label: context.md is in no prompt, so without the answer the blocked result replays from cache. |
-| `implementer-null`, `fixer-null`, `reviewers-null`, `simplify-null`, `run-check-null` | The agent died or was classifier-blocked; `reviewers-null` lists the `missing` reviewers. Check the run's errors. | Fix the cause, then resume. If the null result replays from cache, key an answer to that call's label to run it live. |
-| `rounds-cap` | Still blocked after `roundsCap` review rounds. | Raise `roundsCap`, or answer the last fixer or reviewer by label. |
-| `no-progress` | The same blocker set came back twice. | Answer the reviewer (e.g. a ruling on the finding) or the fixer, by label. |
-| `aged-findings` | A resolvable finding was flagged a third time anywhere in the milestone. Standing findings are exempt. | Answer the reviewer by label: mark it standing, or rule on it. |
-| `rejection-without-blockers` | A rejection with no blocking finding gives the fixer nothing to act on. | Answer the reviewer by label. |
-| `run-check-red` | The run tier is still red at the cap, failed the same way twice, or the fixer committed nothing. | Answer the last run-check fixer by label. After fixing the environment, key `environment fixed: <what>` to `run-check:r<N>` of the red check so it runs live. |
+| `invalid-args` | Nothing launched; `problems` says why. | Fix settings.json or rulings.md, `prepare` and launch. |
+| `question` | An agent needs an answer before it goes on. | A ruling that `Answers` the `answerKey`. |
+| `needs-rulings` | `findings` of one round. `missing` lists those without a ruling, `unknown` rulings on ids the round did not return. | A `Blocks` or `Waits` line for each, with the `rulingsKey`. |
+| `design-unsettled` | The architect turned down the second draft; `direction` is what it wants. | Answer `answerKey` with the design you ruled for. The builder drafts it, and the architect judges that. |
+| `unconfirmed` | After a fix a reviewer said nothing about the findings in `missing`. | Answer `answerKey`: it has to say for each whether it is gone. |
+| `unproven-expectations` | Still without proof after being sent back; `expectations` lists them. | Answer `answerKey` with a way to prove them. Going on without proof is the user's decision: answer with that ruling, for the builder to cite as the proof. |
+| `fixes-exhausted` | Two fixes did not settle it. `findings`, or `tail` for the run check. | A ruling with `Architect` for that round allows another fix, after a look at the design. Or answer the last fixer by label, with a different approach. For a finding that no longer blocks, write a new ruling with a `Waits` line. After fixing the environment, answer the last run check. |
+| `implementer-blocked`, `fixer-blocked`, `simplify-blocked`, `architect-blocked` | 3 failed attempts, a missing hook, a dirty tree after a commit, or a builder or fixer that committed nothing. Commits made past `head` stay; a re-run starts from `git log`. | Answer `answerKey`. After fixing the environment, record it in Environment facts AND answer `environment fixed: <what>`, or the blocked result replays from cache. |
+| `implementer-null`, `architect-null`, `fixer-null`, `simplify-null`, `reviewers-null`, `run-check-null` | The agent died or was refused; `reviewers-null` lists the `missing` reviewers. Check the run's errors. | Fix the cause, then resume. If the null replays from cache, answer that call's label. |
 
-The behaviour is pinned by `../workflow.test.ts` (`bun test`).
+The behaviour is pinned by `../workflow.test.ts` and the tests in `../scripts` (`bun test`).
