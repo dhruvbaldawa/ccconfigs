@@ -1,74 +1,115 @@
 ---
 name: conveyor
-description: Milestone execution loop with subagents — essentials:implementer commits each slice through the pre-commit hook, senior-engineer-reviewer + test-reviewer gate it, essentials:fixer answers findings, the orchestrator watches and records. Use when the user says "conveyor" or hands over a plan milestone for autonomous execution.
+description: Milestone execution loop with subagents. The orchestrator turns the plan into expectations and rules on findings; essentials:implementer drafts and builds each slice, essentials:architect judges the draft, the reviewers check the result once, essentials:fixer fixes what blocks. Use when the user says "conveyor" or hands over a plan milestone for autonomous execution.
 argument-hint: <milestone>
 ---
 
 # Conveyor
 
-Execute milestone $ARGUMENTS of the plan (PLAN.md, from technical-planning) slice by slice. You seed, launch, watch, record and intervene on exceptions; subagents implement, review and fix. The pre-commit hook is the only check gate: no agent judges whether red is green, and the implementer and fixer commit their own work. Your context is for judgment: never edit code under review, rerun checks, or re-verify approved work. This skill explicitly authorizes the Workflow tool.
+Execute milestone $ARGUMENTS of the plan (PLAN.md, from technical-planning) slice by slice. Find design faults before building, review once in full, fix causes, and test the final result once. This skill explicitly authorizes the Workflow tool.
 
 Names: plan → milestone (one /conveyor run, one `.conveyor/<milestone>/` folder) → slice (one review unit, 1–3 commits) → commit.
 
+## Your role: orchestrator
+
+You turn Dhruv's intent into expectations, launch the run, rule on what comes back, and record it. You never write, review or test the code, rerun checks, or re-verify approved work: your context is for judgment.
+
+| Yours | Dhruv's |
+|---|---|
+| Two-way doors: impact is small and it is easy to undo. Decide, record a ruling, go on. | One-way doors: architecture, data or schema migrations, public interfaces, lost data or history, anything seen outside this machine. |
+| What blocks. | Adding, dropping or changing an expectation. |
+| Answers that the plan, the principles or a ruling already give. | Leaving a risk to access, secrets, money or data unfixed. Merging. |
+
+Not sure which it is → it is Dhruv's. If running something can settle a question, have it run instead of arguing it.
+
 ## Seed
 
-1. **Slice**: read the milestone from PLAN.md and cut it into slices of 1–3 commits, each commit naming its files and a message that describes the change only (no slice ids or other process markers).
-2. **Ask** the seed questions in two AskUserQuestion calls:
-   - Call 1: **Execution** (/conveyor · manual) · **Reviewers**, multi-select (senior-engineer-reviewer · test-reviewer) · **When reviewers run** (each slice · each slice + milestone end · milestone end only) · **Rounds cap** (1 · 2 · 3 · until approved).
-   - Call 2: **Extra skills**, multi-select (simplify · security-audit) · **When the selected skills run** (each slice · milestone end · both) · **Push** (after each slice · at milestone end).
-   - Rounds cap "until approved" → `roundsCap: 'until-approved'`: no cap on review rounds, but no-progress and aging still end a loop, and the run check stops after 3 rounds.
-   - Refuse, because a commit would go unreviewed or a choice would be silently skipped:
-     - no reviewers selected;
-     - simplify at milestone end without reviewers at milestone end;
-     - security-audit per slice with milestone-only review;
-     - push after each slice with milestone-only review.
-   - Manual: stop here and execute in this session with the same gate.
-3. **Check tiers**, from the repo CLAUDE.md:
-   - `Check: <command>`, the commit tier, run by the pre-commit hook on every commit.
-   - `Run check: <command>`, optional, the run tier, run once at milestone end.
+1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, `~/.claude/rules/principles.md` and `.conveyor/causes.md` if it exists. A cause listed there that this milestone could repeat becomes an expectation.
+2. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
+   - what will be true for the people who use it, and what is out of scope;
+   - the direction it is a step towards;
+   - the slices, 1–3 commits each, every commit naming its files and a message that describes the change only (no slice ids or other process markers);
+   - the **expectations** of each slice, with ids such as `M6-E4`. Each is something a person or a program can observe, and a check could show it false. Ask of every slice: what does it do when something fails, at its limits, and when someone without access tries?
+   - which slices are a `risk` (access, secrets, money or data), and which are too small or mechanical to need a draft;
+   - the two-way doors you already decided, as rulings.
+3. **Ask Dhruv everything in one go**, before launch: every one-way door you can foresee, with your recommendation, plus
+   - **Execution** (/conveyor · manual);
+   - **Reviewers**, multi-select (senior-engineer-reviewer · Paystack review, where its skill is installed · test-reviewer); refuse none;
+   - **Push** (after each slice · at milestone end).
+   - Manual: stop here and execute in this session with the same steps.
+4. **Check tiers**, from the repo CLAUDE.md:
+   - `Check: <command>`, the commit tier, run by the pre-commit hook on every commit. Missing → ask Dhruv for the command and offer to add the line. It should be quick: types, lint, format.
+   - `Run check: <command>`, optional, the run tier with the full test suite. It runs once, last, on the final head.
    - CI runs after push.
-   - `Check:` missing → ask Dhruv for the command and offer to add the line.
-4. **Pre-flight**:
+5. **Pre-flight**:
    - The commit tier passes on the base SHA.
    - A pre-commit hook runs the `Check:` command: `test -x "$(git rev-parse --git-path hooks/pre-commit)"` and read it. If not, stop and offer to install one.
    - Every command the slices need is allowed in `.claude/settings.json`. Otherwise list the missing ones and ask Dhruv once. A permission prompt nobody sees stalls the run for hours.
-   - The selected extra skills (simplify, security-audit) are installed, since default subagents invoke them by name.
+   - The skills that default subagents invoke by name are installed: simplify, and security-audit when a slice is a risk.
    - Push access works: `git push --dry-run` to the integration target.
    - Record the integration target: branch, push destination, PR or direct.
-5. **Workspace**: `.conveyor/<milestone>/`, with `.conveyor/` in `.git/info/exclude`.
-   - Copy `workflow.js` from this skill's base directory there, then stamp the run's name: replace `name: 'conveyor-run',` in the copy with `name: '<milestone> · <milestone title>',` (a few words from PLAN.md, single quotes escaped). That is the run's title in /workflows; the live status line comes from the script.
+6. **Workspace**: `.conveyor/<milestone>/`, with `.conveyor/` in `.git/info/exclude`.
+   - Copy `workflow.js` from this skill's base directory there, then stamp the run's name: replace `name: 'conveyor-run',` in the copy with `name: '<milestone> · <milestone title>',` (a few words from PLAN.md, single quotes escaped). That is the run's title in /workflows.
    - Write `args.json` beside it; `reference/workflow-skeleton.md` defines every field.
-   - Write `context.md` (sections below) and create `log.md`. Its Code standards section copies the code rules from `~/.claude/rules/` (e.g. `code.md`) and the repo CLAUDE.md (headers such as ABOUTME, comments, naming, tests): the implementer and fixer run with omitClaudeMd, and the reviewers judge against these rules.
-6. **Go**: show the slice list and wait for Dhruv's go. Nothing launches while Open questions holds an item that blocks a slice.
+   - Write `context.md` (sections below), `rulings.md`, and an empty `log.md`.
+   - With the Paystack review: copy `scripts/paystack.py` there too, and write `about/<slice id>.md` for each slice: what it is for, its known limits, and the rulings that apply. That reviewer never sees context.md.
+7. **Go**: show `plan.md` and wait for Dhruv's go. Nothing launches while an open question blocks a slice.
 
 ## Launch
 
 `Workflow({scriptPath: '.conveyor/<milestone>/workflow.js', args})`.
-- Never pass the script inline.
-- Never edit the copy after launch.
+- Never pass the script inline, and never edit the copy after launch.
 - Re-plan by changing `args`, then resume with `scriptPath` + `resumeFromRunId`. Resume replays the longest unchanged prefix of agent calls from cache; the first changed call and everything after it run live. So:
-  - Answer a question in `args.answers[<answerKey>]`. The key is the asking call's label, e.g. `fix:slice s1:r2`, and the exception names it. The answer rides at the very end of that one prompt, so only the asking call onward re-runs.
-  - Never put an answer in `standards`: it opens every prompt, so changing it re-runs the whole milestone, committed slices included.
+  - Rulings go in `args.rulings[<rulingsKey>]` and answers in `args.answers[<answerKey>]`. The exception names the key.
+  - Never put either in `standards`: it opens every prompt, so changing it re-runs the whole milestone, committed slices included.
 - One workflow call runs the whole milestone; needing a new script mid-run is itself an exception, recorded in context.md.
 
 ## Watch
 
 Arm a Monitor on the run's transcript dir (from the Workflow result):
 `bun <skill-dir>/scripts/watch-run.ts <transcriptDir>`, with `timeout_ms: 1800000`.
-- When it expires, re-arm it. Each wake also refreshes your 1h prompt cache, so the expiry doubles as the heartbeat.
+- When it expires, re-arm it. On a subscription, Claude Code keeps this session's prompt cache for an hour, so keep the expiry well under that: each wake refreshes the cache ("Guard the context and its cache" in the principles).
 - The watcher keeps its state in the transcript dir, so a re-armed watcher never repeats an event.
 
 | Event | You do |
 |---|---|
 | `started <label>` | Nothing. The wake refreshes the cache. |
 | `finished <label>` | Read that agent's result in `journal.jsonl`. Write new facts and decisions to context.md and evidence to log.md. |
-| `started implement:<id>` or `started run-check:r1` | Push per slice: the slice before it is done and approved. Push its head explicitly: `git push <remote> <sha>:refs/heads/<branch>`, where `<sha>` is the last sha in that slice's implement, simplify and fix results in the journal. Never a bare `git push`: the next agent may already have committed. |
-| workflow returns `complete` | Push `result.head` explicitly, in both push modes: it carries the last slice and every milestone-end commit. Then write the Report. |
+| the first `started` of the next slice (`draft:<id>:d1` or `implement:<id>`), or of `review:…:milestone:r1` | Push per slice: the slice before it is done and approved. Push its head explicitly: `git push <remote> <sha>:refs/heads/<branch>`, where `<sha>` is the last sha in that slice's implement, prove, simplify and fix results in the journal. Never a bare `git push`: the next agent may already have committed. |
+| workflow returns `needs-rulings` | Rule on every finding at once (see Rulings) and resume. Do it promptly: the run is standing still. |
+| workflow returns `question` | Answer from the plan, the principles or a ruling, or ask Dhruv; record it; put the answer in `args.answers[<answerKey>]` and resume. |
+| workflow returns `complete` | Push `result.head` explicitly, in both push modes: it carries the last slice and every milestone-end commit. Then do Finish. |
+| workflow returns another exception | See Exceptions. |
 | `stall <label> <tool> <N>min` | PushNotification to Dhruv with agent, tool and minutes. A permission prompt is Dhruv's to approve. A hung command: stop the run from `/workflows` and resume. |
 | `long <label> turns=N ctx=Kk` | PushNotification: "<label> is long: N turns, Kk". Dhruv decides whether to split. |
 | agent message | Write it into context.md. Never reply (see Messaging). A question that needs an answer goes to Dhruv and under Open questions. |
-| workflow returns `question` | Answer from context.md or ask Dhruv; record the decision; put the answer in `args.answers[<answerKey>]` and resume. |
-| workflow returns another exception | See Exceptions. |
+
+## Rulings
+
+A finding blocks when the answer to this is yes: **would shipping this cause real damage to users, the business or the team that runs it, or clearly cost more to fix later than now?**
+
+Examples, not a list to match against: a bug a user would hit; a risk to access, secrets, money or data; a failed check; documentation that is wrong; an expectation without proof. The reviewer's severity informs the ruling and does not decide it. Everything else goes on the clean-up list.
+
+- In a confirm round a new finding blocks only when the fix caused it, or it risks access, secrets, money or data. The rest wait for the milestone review.
+- Any risk to access, secrets, money or data that would stay unfixed goes to Dhruv.
+- You want the run to finish, which is a reason to let too much through. So every finding you don't block gets a ruling with its reason too. One ruling can cover several findings.
+- Look for the common cause before ruling one by one. Findings with one cause mean one fix.
+
+Every decision goes in `rulings.md`, yours and Dhruv's:
+
+```text
+M6-R12 · two-way · decided by: orchestrator · active
+Question: What does the page show when GitHub is down?
+Ruling:   Say so and offer "Try again". Never show old access.
+Reason:   Expect failure. Showing old access could expose code.
+Applies:  M6-E4, slice 2
+Replaces: M6-R7
+```
+
+- The reason cites a principle by name, or a goal from `DESIGN.md`.
+- Never edit a ruling: finished work may rest on it. To change course write a new one that `Replaces` it, and mark the old one `replaced by M6-R12`.
+- A reviewer may challenge a ruling with new evidence. Raising it again without any is settled by the same ruling.
+- Ruling ids stay in the workspace, never in code or commit messages.
 
 ## Messaging
 
@@ -78,42 +119,40 @@ Messages go one way: subagents may SendMessage to `"main"`, and you never reply 
 
 You are its only writer; subagents read it first and report facts, decisions and questions through their results. No size budget for now.
 
-- **Code standards**: the code rules from `~/.claude/rules/` and the repo CLAUDE.md, copied at seed.
+- **Principles**: `~/.claude/rules/principles.md`, copied whole at seed.
+- **Code standards**: `~/.claude/rules/code.md` and the code rules of the repo CLAUDE.md, copied at seed. The builder, fixer and architect don't load CLAUDE.md, and the reviewers judge against these.
 - **Mechanics**:
   - the seed answers;
   - the check tiers;
   - the integration target;
   - the base SHA.
-- **Decisions**: one line plus the reason. A superseded decision moves to log.md.
+- **Decisions**: what the agents decided, one line plus the reason, and the rulings that apply, by id.
 - **Open questions**: each with who answers it.
 - **Environment facts**: one line each, so each environment quirk is diagnosed once.
 
-`log.md` holds evidence, review ledgers and history. Nobody reads it during the run.
+`log.md` holds evidence and history. Nobody reads it during the run.
 
-## Exceptions — your only job
+## Exceptions
 
-The workflow returns early with structured state, `done`, `head` and the facts gathered so far. Its kinds, each with the lever that changes the outcome on resume, are in `reference/workflow-skeleton.md`:
-- `question` (carries the `answerKey` for `args.answers`);
-- `implementer-blocked`, `fixer-blocked` or `simplify-blocked` (3 failed attempts, no hook, or a dirty tree after a commit);
-- `rounds-cap`;
-- `aged-findings`: a resolvable finding flagged three times across the milestone (`standing` reservations exempt);
-- `rejection-without-blockers`;
-- `no-progress`: an identical blocker set across rounds;
-- a null agent, including `reviewers-null` with its `missing` list (died or classifier-blocked: check the progress errors before assuming a crash);
-- `run-check-red`.
+The workflow returns early with structured state, `done`, `head` and the facts gathered so far. Every kind, with what changes the outcome on resume, is in `reference/workflow-skeleton.md`.
 
-Orchestrator events, outside the workflow:
-- merge conflicts;
-- CI red after push.
+Two of them question the plan, so don't just push them through:
+- `design-unsettled`: two drafts did not give a design the architect accepts. Settle the design yourself, or with Dhruv when it is a one-way door.
+- `fixes-exhausted`: two fixes did not hold. What both assumed is probably wrong. Name that assumption and have it tested before anything else is tried.
 
-For each: intervene with judgment, record the decision in context.md, then pull the lever. Usually that's an answer keyed to the call that should hear it, e.g. Dhruv's ruling on a finding goes in `args.answers['review:senior:slice s1:r2']`; then resume. A resume replays every call before the changed one, so a lever on an earlier call re-runs everything after it. Fixing the environment or editing context.md changes no prompt: pair it with an answer keyed to the failed call, or the same result replays from cache. After a resume, earlier results stay in `journal.jsonl`, so push shas remain findable. A rejection that outlives the run is still a rejection: the fix re-enters through review via resume.
+Orchestrator events, outside the workflow: merge conflicts, and CI red after push.
 
-## Report
+Record a ruling, then pull the lever: usually an answer keyed to the call that should hear it. A resume replays every call before the changed one, so a lever on an earlier call re-runs everything after it. Fixing the environment or editing context.md changes no prompt: pair it with an answer keyed to the failed call, or the same result replays from cache. After a resume, earlier results stay in `journal.jsonl`, so push shas remain findable.
 
-- Slices with their commit SHAs.
-- Blocked and unresolved findings.
-- Open reservations, each with an owner; `unverified:<property>` findings at blocker grade.
-- CI status, and what was verified.
-- Seed and token use per agent, from `/workflows`.
+## Finish
 
-Outcome first, complete sentences.
+1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id> · <check, once it has one>`. That file is kept across milestones. For a cause seen twice, use the first that fits, as "Put a rule where it can't be skipped" says: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
+   - Prove the check: put the original mistake back and see it caught.
+   - Propose it to Dhruv as its own change, outside the milestone's commits.
+2. **Move lasting rulings** to the project's `DESIGN.md`, as a proposed change.
+3. **Report**, outcome first, in complete sentences:
+   - slices with their commit SHAs, and each expectation with its proof;
+   - your rulings, listed apart from Dhruv's;
+   - the clean-up list: findings that did not block, with their rulings, and every `unverified:<property>`;
+   - CI status, what was verified and what was not;
+   - review rounds per slice, and time and token use per agent, from `/workflows`.

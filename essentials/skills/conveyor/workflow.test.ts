@@ -1,5 +1,5 @@
 // ABOUTME: Tests the conveyor workflow script's control flow by running its body with a stubbed agent() and recording calls.
-// ABOUTME: Covers slices, questions, fix loops, rounds cap, no-progress, aging, simplify, review cover, security-audit, facts, run check.
+// ABOUTME: Covers drafts, proof, reviews, rulings, the two-fix limit, the milestone end, resume, and the file work in paystack.py.
 
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'fs';
@@ -59,16 +59,19 @@ async function run(args: Record<string, any>, responders: Record<string, Respond
   return { result, calls, logs, labels: calls.map((c) => c.label) };
 }
 
-const SLICE = (id: string) => ({ id, planExcerpt: `do ${id}`, commits: [{ files: [`${id}.ts`], message: `feat: ${id}` }] });
+const SLICE = (id: string, over: Record<string, any> = {}) => ({
+  id,
+  planExcerpt: `do ${id}`,
+  commits: [{ files: [`${id}.ts`], message: `feat: ${id}` }],
+  expectations: [{ id: `${id}-E1`, text: `${id} works` }],
+  ...over,
+});
 const ARGS = (over: Record<string, any> = {}) => ({
   workspace: '/repo/.conveyor/m1',
   baseSha: 'base0',
-  slices: [SLICE('s1'), SLICE('s2')],
+  slices: [SLICE('s1')],
   checkCommand: 'make check',
   reviewers: ['senior', 'test'],
-  reviewCover: 'slice',
-  skills: {},
-  roundsCap: 2,
   ...over,
 });
 
@@ -80,876 +83,484 @@ const committed = (extra: Record<string, any> = {}) => ({
   summary: 'done',
   ...extra,
 });
-const ship = { verdict: 'SHIP IT', findings: [] };
-const needsWork = (...ids: string[]) => ({
-  verdict: 'NEEDS WORK',
-  findings: ids.map((id) => ({ id, summary: `problem ${id}`, file: `${id}.ts`, blocking: true })),
+const proofOf = (...ids: string[]) => ids.map((id) => ({ id, how: 'broke the code', output: `red ${id}` }));
+const implemented = (c: Call) => committed({ proof: proofOf(`${c.label.split(':')[1]}-E1`) });
+const clean = { findings: [] };
+const found = (...ids: string[]) => ({
+  findings: ids.map((id) => ({ id, summary: `problem ${id}`, file: `${id}.ts`, severity: 'high', evidence: `saw ${id}` })),
 });
+const once = (first: any, later: any = clean): Responder => (_c, n) => (n === 0 ? first : later);
+const blocks = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, { blocks: true, ruling: 'M1-R1' }]));
+const waits = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, { blocks: false, ruling: 'M1-R2' }]));
+const question = { status: 'question', questions: ['which?'], summary: 'unsure', facts: ['F-Q'] };
+const blocked = { status: 'blocked', summary: 'stuck', hookLog: 'red', facts: ['F-B'] };
 
 const ok: Record<string, Responder> = {
-  'implement:': () => committed(),
-  'review:': () => ship,
+  'draft:': () => ({ status: 'drafted', summary: 'drafted' }),
+  'design:': () => ({ status: 'approve', summary: 'fits' }),
+  'implement:': implemented,
+  'prove:': () => committed({ shas: [] }),
+  'review:': () => clean,
   'fix:': () => committed(),
-  'simplify:': () => committed(),
+  'simplify:': () => committed({ shas: [] }),
+  'run-check:': () => ({ pass: true, tail: '' }),
 };
-
-describe('slices', () => {
-  test('happy path, 2 slices: implementer → reviewers → next slice; no commit agent', async () => {
-    const { result, calls, labels } = await run(ARGS(), ok);
-    expect(result.status).toBe('complete');
-    expect(labels).toEqual([
-      'implement:s1',
-      'review:senior:slice s1:r1',
-      'review:test:slice s1:r1',
-      'implement:s2',
-      'review:senior:slice s2:r1',
-      'review:test:slice s2:r1',
-    ]);
-    expect(calls.filter((c) => c.label.startsWith('implement:')).every((c) => c.opts.agentType === 'essentials:implementer')).toBe(true);
-    expect(labels.some((l) => l.startsWith('commit:'))).toBe(false);
-    expect(result.done.map((d: any) => d.slice)).toEqual(['s1', 's2']);
-  });
-
-  test('reviewers get the slice commit range and the hook log', async () => {
-    const { calls } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'implement:': () => ({ ...committed(), shas: ['a1', 'a2'], hookLog: 'HOOK-TAIL' }),
-    });
-    const review = calls.find((c) => c.label === 'review:senior:slice s1:r1')!;
-    expect(review.prompt).toContain('base0..a2');
-    expect(review.prompt).toContain('HOOK-TAIL');
-    expect(review.opts.agentType).toBe('essentials:senior-engineer-reviewer');
-  });
-
-  test('implementer question → question exception; no reviewer call for that slice', async () => {
-    const { result, labels } = await run(ARGS(), {
-      ...ok,
-      'implement:': () => ({ status: 'question', questions: ['which API?'], summary: 'unsure' }),
-    });
-    expect(result).toMatchObject({ status: 'exception', kind: 'question', slice: 's1', questions: ['which API?'] });
-    expect(labels).toEqual(['implement:s1']);
-  });
-
-  test('implementer blocked → implementer-blocked exception', async () => {
-    const { result } = await run(ARGS(), { ...ok, 'implement:': () => ({ status: 'blocked', summary: 'red', hookLog: 'boom' }) });
-    expect(result).toMatchObject({ kind: 'implementer-blocked', slice: 's1', hookLog: 'boom' });
-  });
-});
-
-describe('fix loop', () => {
-  test('NEEDS WORK with a blocker → fixer gets exactly the blockers → re-review → approved', async () => {
-    const { result, calls, labels } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:senior:': (_c, n) =>
-        n === 0
-          ? {
-              verdict: 'NEEDS WORK',
-              findings: [
-                { id: 'a-bug', summary: 'bug', file: 'a.ts', blocking: true },
-                { id: 'a-nit', summary: 'nit', file: 'a.ts', blocking: false },
-              ],
-            }
-          : ship,
-    });
-    expect(result.status).toBe('complete');
-    expect(labels).toEqual([
-      'implement:s1',
-      'review:senior:slice s1:r1',
-      'review:test:slice s1:r1',
-      'fix:slice s1:r1',
-      'review:senior:slice s1:r2', // approval carries: only the rejecting reviewer returns
-    ]);
-    const fix = calls.find((c) => c.label === 'fix:slice s1:r1')!;
-    expect(fix.opts.agentType).toBe('essentials:fixer');
-    const sent = JSON.parse(fix.prompt.slice(fix.prompt.indexOf('[{'), fix.prompt.lastIndexOf('}]') + 2));
-    expect(sent.map((f: any) => f.id)).toEqual(['a-bug']);
-  });
-
-  test('fixer extraFiles stale carried approvals: every reviewer returns', async () => {
-    const { labels } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:senior:': (_c, n) => (n === 0 ? needsWork('x') : ship),
-      'fix:': () => committed({ extraFiles: [{ file: 'other.ts', reason: 'needed' }] }),
-    });
-    expect(labels.filter((l) => l.endsWith(':r2'))).toEqual(['review:senior:slice s1:r2', 'review:test:slice s1:r2']);
-  });
-
-  test('rounds cap 2 with a different blocker set each round → rounds-cap', async () => {
-    const { result, labels } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:senior:': (_c, n) => needsWork(`f${n}`),
-    });
-    expect(result).toMatchObject({ status: 'exception', kind: 'rounds-cap', slice: 's1' });
-    expect(labels.filter((l) => l.startsWith('review:senior:'))).toHaveLength(2);
-    expect(labels.filter((l) => l.startsWith('fix:'))).toHaveLength(1);
-  });
-
-  test('roundsCap 3 allows a third review round', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')], roundsCap: 3 }), {
-      ...ok,
-      'review:senior:': (_c, n) => (n < 2 ? needsWork(`f${n}`) : ship),
-    });
-    expect(result.status).toBe('complete');
-  });
-
-  test('same blocker set twice → no-progress', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')], roundsCap: 3 }), {
-      ...ok,
-      'review:senior:': () => needsWork('same'),
-    });
-    expect(result).toMatchObject({ kind: 'no-progress', slice: 's1' });
-  });
-
-  test('the same blocker set in a different order is still no-progress', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')], roundsCap: 3 }), {
-      ...ok,
-      'review:senior:': (_c, n) => (n === 0 ? needsWork('a', 'b') : needsWork('b', 'a')),
-    });
-    expect(result.kind).toBe('no-progress');
-  });
-
-  test('rejection with no blocking findings → rejection-without-blockers', async () => {
-    const { result, labels } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:senior:': () => ({ verdict: 'REJECT', findings: [{ id: 'nb', summary: 'n', file: 'a.ts', blocking: false }] }),
-    });
-    expect(result).toMatchObject({ kind: 'rejection-without-blockers', findings: [{ id: 'nb' }] });
-    expect(labels.some((l) => l.startsWith('fix:'))).toBe(false);
-  });
-
-  test('a finding flagged three times across slices → aged-findings; a standing one does not age', async () => {
-    const reservation = (standing: boolean) => ({
-      verdict: 'APPROVED WITH RESERVATIONS',
-      findings: [{ id: 'r1', summary: 'meh', file: 'a.ts', blocking: false, standing }],
-    });
-    const three = ARGS({ slices: [SLICE('s1'), SLICE('s2'), SLICE('s3')], reviewers: ['senior'] });
-
-    const aging = await run(three, { ...ok, 'review:senior:': () => reservation(false) });
-    expect(aging.result).toMatchObject({ kind: 'aged-findings', slice: 's3' });
-
-    const standing = await run(three, { ...ok, 'review:senior:': () => reservation(true) });
-    expect(standing.result.status).toBe('complete');
-  });
-
-  test('fixer question → question exception with the scope', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:senior:': () => needsWork('x'),
-      'fix:': () => ({ status: 'question', questions: ['is x real?'], summary: 'doubt' }),
-    });
-    expect(result).toMatchObject({ kind: 'question', scope: 'slice s1', answerKey: 'fix:slice s1:r1', questions: ['is x real?'] });
-  });
-});
-
-describe('skills and cover', () => {
-  test('simplify per slice runs after the implementer and before every reviewer of that slice', async () => {
-    const { labels } = await run(ARGS({ skills: { simplify: ['slice'] } }), ok);
-    for (const s of ['s1', 's2']) {
-      const impl = labels.indexOf(`implement:${s}`);
-      const simp = labels.indexOf(`simplify:slice ${s}`);
-      const reviews = labels.map((l, i) => (l.startsWith('review:') && l.includes(`slice ${s}:`) ? i : -1)).filter((i) => i >= 0);
-      expect(impl).toBeGreaterThanOrEqual(0);
-      expect(simp).toBeGreaterThan(impl);
-      expect(reviews.length).toBeGreaterThan(0);
-      expect(reviews.every((i) => i > simp)).toBe(true);
-    }
-  });
-
-  test('reviewCover milestone → no per-slice reviews; one milestone review at the end', async () => {
-    const { result, labels } = await run(ARGS({ reviewCover: 'milestone' }), ok);
-    expect(result.status).toBe('complete');
-    expect(labels).toEqual(['implement:s1', 'implement:s2', 'review:senior:milestone:r1', 'review:test:milestone:r1']);
-    expect(result.milestone.rounds).toBe(1);
-  });
-
-  test('milestone review covers the whole milestone range', async () => {
-    const { calls } = await run(ARGS({ reviewCover: 'milestone' }), ok);
-    const last = calls.filter((c) => c.label.startsWith('implement:')).length;
-    expect(last).toBe(2);
-    expect(calls.find((c) => c.label === 'review:senior:milestone:r1')!.prompt).toMatch(/base0\.\.sha\d+/);
-  });
-
-  test("security-audit ['milestone'] → called once, at milestone end only", async () => {
-    const { labels } = await run(ARGS({ skills: { 'security-audit': ['milestone'] } }), ok);
-    const sec = labels.filter((l) => l.startsWith('review:security:'));
-    expect(sec).toEqual(['review:security:milestone:r1']);
-    expect(labels.indexOf('review:security:milestone:r1')).toBe(labels.length - 1);
-  });
-
-  test("security-audit ['slice'] joins each slice's review as a default subagent", async () => {
-    const { calls } = await run(ARGS({ skills: { 'security-audit': ['slice'] } }), ok);
-    const sec = calls.filter((c) => c.label.startsWith('review:security:'));
-    expect(sec.map((c) => c.label)).toEqual(['review:security:slice s1:r1', 'review:security:slice s2:r1']);
-    expect(sec.every((c) => c.opts.agentType === undefined && c.prompt.includes('security-audit'))).toBe(true);
-  });
-
-  test('simplify at milestone end without milestone reviewers → invalid-args, nothing launched', async () => {
-    const { result, labels } = await run(ARGS({ skills: { simplify: ['milestone'] }, reviewCover: 'slice' }), ok);
-    expect(result).toMatchObject({ status: 'exception', kind: 'invalid-args' });
-    expect(labels).toEqual([]);
-  });
-
-  test('roundsCap is never defaulted', async () => {
-    const { result, labels } = await run(ARGS({ roundsCap: undefined }), ok);
-    expect(result.kind).toBe('invalid-args');
-    expect(labels).toEqual([]);
-  });
-});
-
-describe('facts carry-forward', () => {
-  test("slice 1's facts appear at the end of slice 2's implementer prompt, not in slice 1's", async () => {
-    const { calls } = await run(ARGS(), {
-      ...ok,
-      'implement:': (c) => (c.label === 'implement:s1' ? committed({ facts: ['FACT-ONE'], decisions: ['DEC-ONE'] }) : committed()),
-    });
-    const p1 = calls.find((c) => c.label === 'implement:s1')!.prompt;
-    const p2 = calls.find((c) => c.label === 'implement:s2')!.prompt;
-    expect(p1).not.toContain('FACT-ONE');
-    expect(p2).toContain('FACT-ONE');
-    expect(p2).toContain('DEC-ONE');
-    // at the END: the slice-specific text comes before the carried block
-    expect(p2.indexOf('FACT-ONE')).toBeGreaterThan(p2.indexOf('Implement slice s2'));
-    expect(p2.trimEnd().endsWith('decision: DEC-ONE')).toBe(true);
-  });
-
-  test('reviewer facts are carried and returned', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:test:': () => ({ ...ship, facts: ['REVIEW-FACT'] }),
-    });
-    expect(result.facts).toContain('REVIEW-FACT');
-  });
-
-  test('exceptions carry the facts gathered so far', async () => {
-    const { result } = await run(ARGS(), {
-      ...ok,
-      'implement:': (c) => (c.label === 'implement:s1' ? committed({ facts: ['F1'] }) : { status: 'blocked', summary: 'x' }),
-    });
-    expect(result.kind).toBe('implementer-blocked');
-    expect(result.facts).toEqual(['F1']);
-  });
-});
-
-describe('run check', () => {
-  test('red → fixer with the tail → run check again → green', async () => {
-    const { result, calls, labels } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'make check-run' }), {
-      ...ok,
-      'run-check:': (_c, n) => (n === 0 ? { pass: false, tail: 'TAIL-RED' } : { pass: true, tail: 'ok' }),
-    });
-    expect(result.status).toBe('complete');
-    const i = labels.indexOf('run-check:r1');
-    expect(labels.slice(i, i + 3)).toEqual(['run-check:r1', 'fix:run-check:r1', 'run-check:r2']);
-    expect(calls.find((c) => c.label === 'fix:run-check:r1')!.prompt).toContain('TAIL-RED');
-    const check = calls.find((c) => c.label === 'run-check:r1')!;
-    expect(check.opts.model).toBe('haiku');
-    expect(check.prompt).toContain("rtk proxy sh -c 'make check-run'");
-  });
-
-  test('a compound run check is quoted whole for sh -c', async () => {
-    const { calls } = await run(ARGS({ slices: [SLICE('s1')], runCheck: "sleep 1 && echo 'ok'" }), {
-      ...ok,
-      'run-check:': () => ({ pass: true, tail: '' }),
-    });
-    expect(promptOf(calls, 'run-check:r1')).toContain(`rtk proxy sh -c 'sleep 1 && echo '\\''ok'\\'''`);
-  });
-
-  test('red past the rounds cap → run-check-red', async () => {
-    // A different failure each round, so only the cap can end the loop.
-    const { result, labels } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'make check-run' }), {
-      ...ok,
-      'run-check:': (_c, n) => ({ pass: false, tail: `red ${n}` }),
-    });
-    expect(result).toMatchObject({ kind: 'run-check-red', tail: 'red 1', rounds: 2 });
-    expect(labels.filter((l) => l.startsWith('run-check:'))).toHaveLength(2);
-  });
-});
-
 const promptOf = (calls: Call[], label: string) => {
   const c = calls.find((x) => x.label === label);
   if (!c) throw new Error(`no call ${label}`);
   return c.prompt;
 };
 
-describe('commit ranges and hook logs', () => {
-  test("slice 2's reviewers get slice 2's range only, with slice 2's hook log", async () => {
+describe('the flow', () => {
+  test('each slice: draft, design, implement, simplify, one review; then the milestone review and the run check last', async () => {
+    const { result, labels } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2')], runCheck: 'rc' }), ok);
+    expect(result.status).toBe('complete');
+    const slice = (id: string) => [
+      `draft:${id}:d1`, `design:${id}:d1`, `implement:${id}`, `simplify:slice ${id}`,
+      `review:senior:slice ${id}:r1`, `review:test:slice ${id}:r1`,
+    ];
+    expect(labels).toEqual([
+      ...slice('s1'), ...slice('s2'), 'review:senior:milestone:r1', 'review:test:milestone:r1', 'run-check:r1',
+    ]);
+    expect(result.done.map((d: any) => d.slice)).toEqual(['s1', 's2']);
+  });
+
+  test('each step runs its own agent', async () => {
+    const { calls } = await run(ARGS({ rulings: { 'slice s1:r1': blocks('senior:x') } }), { ...ok, 'review:senior:slice': once(found('x')) });
+    const type = (label: string) => calls.find((c) => c.label === label)!.opts.agentType;
+    expect(type('draft:s1:d1')).toBe('essentials:implementer');
+    expect(type('design:s1:d1')).toBe('essentials:architect');
+    expect(type('implement:s1')).toBe('essentials:implementer');
+    expect(type('simplify:slice s1')).toBeUndefined();
+    expect(type('review:senior:slice s1:r1')).toBe('essentials:senior-engineer-reviewer');
+    expect(type('review:test:slice s1:r1')).toBe('essentials:test-reviewer');
+    expect(type('fix:slice s1:r1')).toBe('essentials:fixer');
+  });
+
+  test('reviewers get the whole slice range, its expectations, the proof and the last hook log', async () => {
     const { calls } = await run(ARGS(), {
       ...ok,
-      'implement:s1': () => committed({ shas: ['s1a', 's1b'], hookLog: 'HOOK-S1' }),
-      'implement:s2': () => committed({ shas: ['s2a'], hookLog: 'HOOK-S2' }),
+      'implement:': () => committed({ shas: ['a1', 'a2'], proof: proofOf('s1-E1') }),
+      'simplify:': () => committed({ shas: ['simp'], hookLog: 'HOOK-SIMP' }),
     });
-    const r = promptOf(calls, 'review:senior:slice s2:r1');
-    expect(r).toContain('s1b..s2a');
-    expect(r).toContain('HOOK-S2');
-    expect(r).not.toContain('base0..');
-    expect(promptOf(calls, 'review:senior:slice s1:r1')).toContain('base0..s1b');
+    const p = promptOf(calls, 'review:senior:slice s1:r1');
+    for (const part of ['base0..simp', 's1 works', 'red s1-E1', 'HOOK-SIMP']) expect(p).toContain(part);
   });
 
-  test("simplify's commit is inside the reviewed range and its hook log reaches reviewers", async () => {
-    const { calls } = await run(ARGS({ slices: [SLICE('s1')], skills: { simplify: ['slice'] } }), {
-      ...ok,
-      'implement:': () => committed({ shas: ['impl1'], hookLog: 'HOOK-IMPL' }),
-      'simplify:': () => committed({ shas: ['simp1'], hookLog: 'HOOK-SIMP' }),
-    });
-    expect(promptOf(calls, 'simplify:slice s1')).toContain('base0..impl1');
-    const r = promptOf(calls, 'review:senior:slice s1:r1');
-    expect(r).toContain('base0..simp1');
-    expect(r).toContain('HOOK-SIMP');
+  test('new commits without a hook log clear the old one', async () => {
+    const { calls } = await run(ARGS(), { ...ok, 'simplify:': () => committed({ hookLog: undefined }) });
+    expect(promptOf(calls, 'review:senior:slice s1:r1')).toContain('missing');
   });
 
-  test('simplify with nothing to change keeps head and hook log', async () => {
-    const { calls } = await run(ARGS({ slices: [SLICE('s1')], skills: { simplify: ['slice'] } }), {
-      ...ok,
-      'implement:': () => committed({ shas: ['impl1'], hookLog: 'HOOK-IMPL' }),
-      'simplify:': () => ({ status: 'committed', shas: [], summary: 'nothing' }),
-    });
-    const r = promptOf(calls, 'review:senior:slice s1:r1');
-    expect(r).toContain('base0..impl1');
-    expect(r).toContain('HOOK-IMPL');
+  test('security joins only slices marked as a risk, and the milestone review when there is one', async () => {
+    const security = (labels: string[]) => labels.filter((l) => l.startsWith('review:security:'));
+    const { labels, calls } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2', { risk: true })] }), ok);
+    expect(security(labels)).toEqual(['review:security:slice s2:r1', 'review:security:milestone:r1']);
+    expect(promptOf(calls, 'review:security:slice s2:r1')).toContain('security-audit');
+    expect(security((await run(ARGS(), ok)).labels)).toEqual([]);
   });
 
-  test("a re-review gets the fixer's range, its own prior findings and the fixer's hook log", async () => {
-    const { calls } = await run(ARGS({ slices: [SLICE('s1')] }), {
+  test('facts and decisions reach later prompts at their end, and the result', async () => {
+    const { calls, result } = await run(ARGS(), {
       ...ok,
-      'implement:': () => committed({ shas: ['impl1'] }),
-      'review:senior:': (_c, n) => (n === 0 ? needsWork('sen-bug') : ship),
-      'review:test:': (_c, n) => (n === 0 ? needsWork('tst-bug') : ship),
-      'fix:': () => committed({ shas: ['fix1'], hookLog: 'HOOK-FIX' }),
+      'design:': () => ({ status: 'approve', summary: 's', facts: ['F1'] }),
+      'implement:': (c) => ({ ...implemented(c), decisions: ['D1'] }),
     });
-    expect(promptOf(calls, 'fix:slice s1:r1')).toContain('base0..impl1');
-    const senior = promptOf(calls, 'review:senior:slice s1:r2');
-    expect(senior).toContain('Re-review');
-    expect(senior).toContain('impl1..fix1');
-    expect(senior).toContain('HOOK-FIX');
-    expect(senior).toContain('sen-bug');
-    expect(senior).not.toContain('tst-bug'); // each reviewer sees only its own findings
-    expect(promptOf(calls, 'review:test:slice s1:r2')).toContain('tst-bug');
+    expect(promptOf(calls, 'draft:s1:d1')).not.toContain('F1');
+    expect(promptOf(calls, 'review:test:slice s1:r1').trimEnd().endsWith('- fact: F1\n- decision: D1')).toBe(true);
+    expect(result).toMatchObject({ facts: ['F1'], decisions: ['D1'] });
   });
 });
 
-describe('approval staleness and path hygiene', () => {
-  const run2 = (extraFiles: any[]) =>
-    run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:senior:': (_c, n) => (n === 0 ? needsWork('x') : ship), // finding file: x.ts
-      'fix:': () => committed({ extraFiles }),
-    });
+describe('draft and design', () => {
+  const redraft = { status: 'redraft', summary: 'no', direction: 'USE-THE-QUEUE' };
 
-  test('a file beyond the findings brings every reviewer back at full depth', async () => {
-    const { calls, labels } = await run2([{ file: 'src/other.ts', reason: 'needed' }]);
-    expect(labels.filter((l) => l.endsWith(':r2'))).toEqual(['review:senior:slice s1:r2', 'review:test:slice s1:r2']);
-    expect(promptOf(calls, 'review:test:slice s1:r2')).toContain('First review');
+  test('a redraft gets the direction, and the second draft can be approved', async () => {
+    const { labels, calls, result } = await run(ARGS(), { ...ok, 'design:': once(redraft, { status: 'approve', summary: 'y', direction: 'NOTE' }) });
+    expect(labels.slice(0, 5)).toEqual(['draft:s1:d1', 'design:s1:d1', 'draft:s1:d2', 'design:s1:d2', 'implement:s1']);
+    expect(promptOf(calls, 'draft:s1:d2')).toContain('USE-THE-QUEUE');
+    expect(promptOf(calls, 'implement:s1')).toContain('NOTE');
+    expect(result.status).toBe('complete');
   });
 
-  test('workspace paths and absolute paths of the finding files do not stale approvals', async () => {
-    const { labels } = await run2([
-      { file: '/repo/.conveyor/m1/notes.md', reason: 'scratch' },
-      { file: '/home/u/repo/x.ts', reason: 'same file, absolute' },
-    ]);
-    expect(labels.filter((l) => l.endsWith(':r2'))).toEqual(['review:senior:slice s1:r2']);
+  test('a second redraft stops the run', async () => {
+    const { result, labels } = await run(ARGS(), { ...ok, 'design:': () => redraft });
+    expect(result).toMatchObject({ kind: 'design-unsettled', slice: 's1', direction: 'USE-THE-QUEUE', answerKey: 'design:s1:d2' });
+    expect(labels.at(-1)).toBe('design:s1:d2');
   });
 
-  test('a different file sharing a name suffix is beyond the findings', async () => {
-    // finding file x.ts: src/x.ts is the same file, src/max.ts is not
-    const same = await run2([{ file: 'src/x.ts', reason: 'same file, relative' }]);
-    expect(same.labels.filter((l) => l.endsWith(':r2'))).toEqual(['review:senior:slice s1:r2']);
-    const other = await run2([{ file: 'src/max.ts', reason: 'different file' }]);
-    expect(other.labels.filter((l) => l.endsWith(':r2'))).toEqual(['review:senior:slice s1:r2', 'review:test:slice s1:r2']);
-    expect(promptOf(other.calls, 'review:test:slice s1:r2')).toContain('First review');
+  test('the architect sees what the draft reported', async () => {
+    const { calls } = await run(ARGS(), { ...ok, 'draft:': () => ({ status: 'drafted', summary: 'CHOSE-A-TABLE' }) });
+    expect(promptOf(calls, 'design:s1:d1')).toContain('CHOSE-A-TABLE');
   });
 
-  test('the finding file itself, or a finding given as an absolute path, keeps approvals', async () => {
-    const same = await run2([{ file: 'x.ts', reason: 'the finding file' }]);
-    expect(same.labels.filter((l) => l.endsWith(':r2'))).toEqual(['review:senior:slice s1:r2']);
-    const abs = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:senior:': (_c, n) =>
-        n === 0 ? { verdict: 'NEEDS WORK', findings: [{ id: 'x', summary: 'x', file: '/home/u/repo/src/x.ts', blocking: true }] } : ship,
-      'fix:': () => committed({ extraFiles: [{ file: 'src/x.ts', reason: 'same file, relative' }] }),
-    });
-    expect(abs.labels.filter((l) => l.endsWith(':r2'))).toEqual(['review:senior:slice s1:r2']);
-  });
-
-  test('a beyond-scope fix after an in-scope one still brings everyone back at full depth', async () => {
-    const { calls } = await run(ARGS({ slices: [SLICE('s1')], roundsCap: 3 }), {
-      ...ok,
-      'review:senior:': (_c, n) => (n < 2 ? needsWork(`x${n}`) : ship),
-      'fix:': (_c, n) => committed({ extraFiles: n === 1 ? [{ file: 'src/other.ts', reason: 'needed' }] : [] }),
-    });
-    expect(promptOf(calls, 'review:senior:slice s1:r2')).toContain('Re-review');
-    expect(promptOf(calls, 'review:senior:slice s1:r3')).toContain('First review');
-    expect(promptOf(calls, 'review:test:slice s1:r3')).toContain('First review');
-  });
-
-  test("the fixers' extraFiles are reported with the slice", async () => {
-    const { result } = await run2([{ file: 'src/other.ts', reason: 'needed' }]);
-    expect(result.done[0].extraFiles).toEqual([{ file: 'src/other.ts', reason: 'needed' }]);
+  test('draft: false skips both', async () => {
+    const { labels, calls } = await run(ARGS({ slices: [SLICE('s1', { draft: false })] }), ok);
+    expect(labels[0]).toBe('implement:s1');
+    expect(promptOf(calls, 'implement:s1')).not.toContain('draft');
   });
 });
 
-describe('review cover slice+milestone', () => {
-  test('per-slice reviews, then one milestone review over the whole milestone', async () => {
-    const { calls, labels } = await run(ARGS({ reviewCover: 'slice+milestone' }), ok);
-    expect(labels.filter((l) => l.startsWith('review:senior:'))).toEqual([
-      'review:senior:slice s1:r1',
-      'review:senior:slice s2:r1',
-      'review:senior:milestone:r1',
-    ]);
-    const lastImpl = labels.lastIndexOf('implement:s2');
-    expect(labels.indexOf('review:senior:milestone:r1')).toBeGreaterThan(lastImpl);
-    expect(promptOf(calls, 'review:senior:milestone:r1')).toContain('base0..sha2');
-  });
-});
+describe('proof', () => {
+  const two = [SLICE('s1', { expectations: [{ id: 'E1', text: 'one' }, { id: 'E2', text: 'two' }] })];
 
-describe('null and blocked paths', () => {
-  const blocked = () => ({ status: 'blocked', summary: 'stuck', hookLog: 'red' });
-  const cases: Array<[string, Record<string, any>, Record<string, Responder>, Record<string, any>, string]> = [
-    ['implementer null', {}, { 'implement:': () => null }, { kind: 'implementer-null', slice: 's1' }, 'implement:s1'],
-    ['fixer null', {}, { 'review:senior:': () => needsWork('x'), 'fix:': () => null }, { kind: 'fixer-null', slice: 's1', findings: [{ id: 'x' }] }, 'fix:slice s1:r1'],
-    ['fixer blocked', {}, { 'review:senior:': () => needsWork('x'), 'fix:': blocked }, { kind: 'fixer-blocked', slice: 's1', hookLog: 'red' }, 'fix:slice s1:r1'],
-    ['simplify null', { skills: { simplify: ['slice'] } }, { 'simplify:': () => null }, { kind: 'simplify-null', slice: 's1' }, 'simplify:slice s1'],
-    ['simplify blocked', { skills: { simplify: ['slice'] } }, { 'simplify:': blocked }, { kind: 'simplify-blocked', slice: 's1' }, 'simplify:slice s1'],
-    ['all reviewers null', {}, { 'review:': () => null }, { kind: 'reviewers-null', slice: 's1', missing: ['senior', 'test'] }, 'review:test:slice s1:r1'],
-    ['one reviewer null, the other ships', {}, { 'review:test:': () => null }, { kind: 'reviewers-null', slice: 's1', missing: ['test'] }, 'review:test:slice s1:r1'],
-    ['run check null', { runCheck: 'rc' }, { 'run-check:': () => null }, { kind: 'run-check-null' }, 'run-check:r1'],
-    ['run-check fixer null', { runCheck: 'rc' }, { 'run-check:': () => ({ pass: false, tail: 't' }), 'fix:run-check': () => null }, { kind: 'fixer-null', scope: 'run-check' }, 'fix:run-check:r1'],
-    ['run-check fixer question', { runCheck: 'rc' }, { 'run-check:': () => ({ pass: false, tail: 't' }), 'fix:run-check': () => ({ status: 'question', questions: ['q'], summary: 's' }) }, { kind: 'question', scope: 'run-check', answerKey: 'fix:run-check:r1' }, 'fix:run-check:r1'],
-    ['run-check fixer blocked', { runCheck: 'rc' }, { 'run-check:': () => ({ pass: false, tail: 't' }), 'fix:run-check': blocked }, { kind: 'fixer-blocked', scope: 'run-check' }, 'fix:run-check:r1'],
-  ];
-  for (const [name, over, responders, expected, lastLabel] of cases) {
-    test(`${name} → ${expected.kind}, and nothing runs after it`, async () => {
-      const { result, labels } = await run(ARGS({ slices: [SLICE('s1')], ...over }), { ...ok, ...responders });
-      expect(result).toMatchObject({ status: 'exception', ...expected });
-      expect(labels[labels.length - 1]).toBe(lastLabel);
-    });
-  }
-});
-
-describe('exception contents', () => {
-  test('the asking or blocked agent\'s own facts and decisions reach the exception', async () => {
-    const q = await run(ARGS(), { ...ok, 'implement:': () => ({ status: 'question', questions: ['q'], summary: 's', facts: ['F-Q'], decisions: ['D-Q'] }) });
-    expect(q.result).toMatchObject({ kind: 'question', facts: ['F-Q'], decisions: ['D-Q'] });
-    const b = await run(ARGS({ skills: { simplify: ['slice'] } }), {
+  test('an expectation without proof goes back once, and only that one', async () => {
+    const { result, labels, calls } = await run(ARGS({ slices: two }), {
       ...ok,
-      'simplify:': () => ({ status: 'blocked', summary: 'dirty', facts: ['F-B'] }),
-    });
-    expect(b.result).toMatchObject({ kind: 'simplify-blocked', facts: ['F-B'] });
-  });
-
-  const fixerExits: Array<[string, Record<string, any>, Record<string, Responder>, string]> = [
-    ['review-loop fixer question', {}, { 'review:senior:': () => needsWork('x'), 'fix:': () => ({ status: 'question', questions: ['q'], summary: 's', facts: ['F-X'] }) }, 'question'],
-    ['review-loop fixer blocked', {}, { 'review:senior:': () => needsWork('x'), 'fix:': () => ({ status: 'blocked', summary: 's', facts: ['F-X'] }) }, 'fixer-blocked'],
-    ['run-check fixer question', { runCheck: 'rc' }, { 'run-check:': () => ({ pass: false, tail: 't' }), 'fix:run-check': () => ({ status: 'question', questions: ['q'], summary: 's', facts: ['F-X'] }) }, 'question'],
-    ['run-check fixer blocked', { runCheck: 'rc' }, { 'run-check:': () => ({ pass: false, tail: 't' }), 'fix:run-check': () => ({ status: 'blocked', summary: 's', facts: ['F-X'] }) }, 'fixer-blocked'],
-  ];
-  for (const [name, over, responders, kind] of fixerExits) {
-    test(`${name}: the fixer's own facts reach the exception`, async () => {
-      const { result } = await run(ARGS({ slices: [SLICE('s1')], ...over }), { ...ok, ...responders });
-      expect(result).toMatchObject({ kind });
-      expect(result.facts).toContain('F-X');
-    });
-  }
-
-  test('exceptions carry facts, decisions, finished slices and head', async () => {
-    const { result } = await run(ARGS(), {
-      ...ok,
-      'implement:s1': () => committed({ shas: ['s1head'], facts: ['F1'], decisions: ['D1'] }),
-      'implement:s2': () => ({ status: 'blocked', summary: 'x', decisions: ['D2'] }),
-    });
-    expect(result).toMatchObject({ kind: 'implementer-blocked', head: 's1head', facts: ['F1'], decisions: ['D1', 'D2'] });
-    expect(result.done).toEqual([expect.objectContaining({ slice: 's1', base: 'base0', head: 's1head', rounds: 1 })]);
-  });
-
-  test('rounds-cap carries the open blockers and the last verdicts', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')] }), { ...ok, 'review:senior:': (_c, n) => needsWork(`f${n}`) });
-    expect(result.findings.map((f: any) => f.id)).toEqual(['f1']);
-    expect(result.verdicts).toEqual({ senior: 'NEEDS WORK', test: 'SHIP IT' });
-  });
-
-  test('complete returns head, open reservations and the facts of fixers and simplify', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')], skills: { simplify: ['slice'] } }), {
-      ...ok,
-      'simplify:': () => committed({ shas: ['simp'], facts: ['F-SIMP'] }),
-      'review:senior:': (_c, n) =>
-        n === 0 ? needsWork('x') : { verdict: 'APPROVED WITH RESERVATIONS', findings: [{ id: 'nit', summary: 'n', file: 'a.ts', blocking: false }] },
-      'fix:': () => committed({ shas: ['fixsha'], facts: ['F-FIX'] }),
-    });
-    expect(result).toMatchObject({ status: 'complete', head: 'fixsha' });
-    expect(result.facts).toEqual(expect.arrayContaining(['F-SIMP', 'F-FIX']));
-    expect(result.done[0].open.map((f: any) => f.id)).toEqual(['nit']);
-  });
-});
-
-describe('hook log hand-off', () => {
-  test('commits without a hook log clear it, so reviewers re-run the commit tier', async () => {
-    const { calls } = await run(ARGS({ slices: [SLICE('s1')], skills: { simplify: ['slice'] } }), {
-      ...ok,
-      'implement:': () => committed({ hookLog: 'IMPL-LOG' }),
-      'simplify:': () => ({ status: 'committed', shas: ['simp'], summary: 's' }),
-    });
-    const review = promptOf(calls, 'review:senior:slice s1:r1');
-    expect(review).not.toContain('IMPL-LOG');
-    expect(review).toContain('(missing');
-    expect(promptOf(calls, 'simplify:slice s1')).toContain('git status --porcelain');
-    expect(promptOf(calls, 'simplify:slice s1')).toContain('conventional-commit subject');
-  });
-
-  test('a re-review names the scope, the full range and the fix commits', async () => {
-    const { calls } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'implement:': () => committed({ shas: ['impl1'] }),
-      'review:senior:': (_c, n) => (n === 0 ? needsWork('x') : ship),
-      'fix:': () => committed({ shas: ['fix1'] }),
-    });
-    const p = promptOf(calls, 'review:senior:slice s1:r2');
-    expect(p).toContain('slice s1 (commit range base0..fix1)');
-    expect(p).toContain('Fix commits: impl1..fix1');
-  });
-});
-
-describe('reservations', () => {
-  test('a reservation from a carried approval stays in the open ledger', async () => {
-    const reserve = (id: string) => ({ verdict: 'APPROVED WITH RESERVATIONS', findings: [{ id, summary: id, file: 'a.ts', blocking: false }] });
-    const { result } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:test:': () => reserve('test-nit'),
-      'review:senior:': (_c, n) => (n === 0 ? needsWork('x') : reserve('senior-nit')),
+      'implement:': () => committed({ proof: proofOf('E1') }),
+      'prove:': () => committed({ shas: [], proof: proofOf('E2') }),
     });
     expect(result.status).toBe('complete');
-    expect(result.done[0].open.map((f: any) => f.id).sort()).toEqual(['senior-nit', 'test-nit']);
+    expect(labels.indexOf('prove:s1')).toBe(labels.indexOf('implement:s1') + 1);
+    expect(promptOf(calls, 'prove:s1')).toContain('"E2"');
+    expect(promptOf(calls, 'prove:s1')).not.toContain('"E1"');
+    expect(promptOf(calls, 'review:test:slice s1:r1')).toContain('red E2');
+  });
+
+  test('still without proof → stops before the review; empty output is no proof', async () => {
+    const { result, labels } = await run(ARGS({ slices: two }), {
+      ...ok,
+      'implement:': () => committed({ proof: proofOf('E1') }),
+      'prove:': () => committed({ shas: [], proof: [{ id: 'E2', how: 'x', output: ' ' }] }),
+    });
+    expect(result).toMatchObject({ kind: 'unproven-expectations', slice: 's1', answerKey: 'prove:s1', expectations: [{ id: 'E2' }] });
+    expect(labels.at(-1)).toBe('prove:s1');
   });
 });
 
-describe('answers', () => {
-  test("answers ride at the end of the asking implementer's prompt only", async () => {
-    const { calls } = await run(ARGS({ answers: { 'implement:s2': ['use the v2 API'] } }), {
-      ...ok,
-      'implement:s1': () => committed({ facts: ['F1'] }),
-    });
-    expect(promptOf(calls, 'implement:s1')).not.toContain('use the v2 API');
-    const p2 = promptOf(calls, 'implement:s2');
-    expect(p2.trimEnd().endsWith('- use the v2 API')).toBe(true);
-    expect(p2.indexOf('F1')).toBeLessThan(p2.indexOf('use the v2 API'));
-    expect(promptOf(calls, 'review:senior:slice s2:r1')).not.toContain('use the v2 API');
+describe('rulings', () => {
+  const both = { ...ok, 'review:senior:slice': once(found('x', 'y')), 'review:test:slice': once(found('x')) };
+  const ids = ['senior:x', 'senior:y', 'test:x'];
+
+  test('findings stop the run and come back whole, each with an id of its own', async () => {
+    const { result, labels } = await run(ARGS(), both);
+    expect(result).toMatchObject({ kind: 'needs-rulings', slice: 's1', scope: 'slice s1', rulingsKey: 'slice s1:r1', missing: ids, unknown: [] });
+    expect(result.findings.map((f: any) => f.id)).toEqual(ids);
+    expect(result.findings[0]).toMatchObject({ severity: 'high', evidence: 'saw x' });
+    expect(labels.some((l) => l.startsWith('fix:'))).toBe(false);
   });
 
-  test("an answer to a round-2 fixer leaves every earlier prompt byte-identical, so resume replays them", async () => {
-    const responders: Record<string, Responder> = {
-      ...ok,
-      'review:senior:': (_c, n) => (n < 2 ? needsWork(`x${n}`) : ship),
-    };
-    const a = ARGS({ slices: [SLICE('s1')], roundsCap: 3 });
-    const before = await run(a, responders);
-    const after = await run({ ...a, answers: { 'fix:slice s1:r2': ['x1 is real'] } }, responders);
-    const i = after.labels.indexOf('fix:slice s1:r2');
-    expect(after.calls.slice(0, i).map((c) => c.prompt)).toEqual(before.calls.slice(0, i).map((c) => c.prompt));
-    expect(after.calls[i].prompt.trimEnd().endsWith('- x1 is real')).toBe(true);
-    expect(after.calls.filter((c) => c.prompt.includes('x1 is real')).map((c) => c.label)).toEqual(['fix:slice s1:r2']);
+  test('one reviewer giving an id twice loses neither finding', async () => {
+    const { result } = await run(ARGS(), { ...ok, 'review:senior:': () => found('x', 'x') });
+    expect(new Set(result.missing).size).toBe(2);
   });
 
-  test('milestone and run-check fixers get the answers keyed by their own labels', async () => {
-    const { calls } = await run(
-      ARGS({
-        slices: [SLICE('s1')],
-        reviewCover: 'milestone',
-        runCheck: 'rc',
-        answers: { 'fix:run-check:r1': ['RC-ANSWER'], 'fix:milestone:r1': ['MS-ANSWER'] },
-      }),
-      {
-        ...ok,
-        'run-check:': (_c, n) => (n === 0 ? { pass: false, tail: 'red' } : { pass: true, tail: '' }),
-        'review:senior:': (_c, n) => (n === 0 ? needsWork('m') : ship),
-      },
-    );
-    expect(promptOf(calls, 'fix:run-check:r1')).toContain('RC-ANSWER');
-    expect(promptOf(calls, 'fix:milestone:r1')).toContain('MS-ANSWER');
-    expect(calls.filter((c) => /RC-ANSWER|MS-ANSWER/.test(c.prompt)).map((c) => c.label)).toEqual(['fix:run-check:r1', 'fix:milestone:r1']);
+  test('a finding left out of the rulings is refused', async () => {
+    const { result } = await run(ARGS({ rulings: { 'slice s1:r1': blocks('senior:x', 'senior:y') } }), both);
+    expect(result).toMatchObject({ kind: 'needs-rulings', missing: ['test:x'], unknown: [] });
   });
 
-  test('answers reach the reviewer and run-check calls they are keyed to', async () => {
-    const { calls } = await run(
-      ARGS({ slices: [SLICE('s1')], runCheck: 'rc', answers: { 'review:senior:slice s1:r1': ['x is standing'], 'run-check:r1': ['use bun 1.4'] } }),
-      { ...ok, 'run-check:': () => ({ pass: true, tail: '' }) },
-    );
-    expect(promptOf(calls, 'review:senior:slice s1:r1').trimEnd().endsWith('- x is standing')).toBe(true);
-    expect(promptOf(calls, 'review:test:slice s1:r1')).not.toContain('x is standing');
-    expect(promptOf(calls, 'run-check:r1').trimEnd().endsWith('- use bun 1.4')).toBe(true);
+  test('a ruling on an unknown finding is refused', async () => {
+    const { result } = await run(ARGS({ rulings: { 'slice s1:r1': blocks(...ids, 'senior:typo') } }), both);
+    expect(result).toMatchObject({ kind: 'needs-rulings', missing: [], unknown: ['senior:typo'] });
   });
 
-  test('a question exception names the asking call as the answer key', async () => {
-    const { result } = await run(ARGS(), { ...ok, 'implement:': () => ({ status: 'question', questions: ['q'], summary: 's' }) });
-    expect(result.answerKey).toBe('implement:s1');
-    const rc = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'rc' }), {
-      ...ok,
-      'run-check:': () => ({ pass: false, tail: 'red' }),
-      'fix:run-check': () => ({ status: 'question', questions: ['q'], summary: 's' }),
-    });
-    expect(rc.result).toMatchObject({ kind: 'question', scope: 'run-check', answerKey: 'fix:run-check:r1' });
-  });
-});
-
-describe("roundsCap 'until-approved'", () => {
-  test('keeps reviewing past any fixed number until approved', async () => {
-    const { result, labels } = await run(ARGS({ slices: [SLICE('s1')], roundsCap: 'until-approved' }), {
-      ...ok,
-      'review:senior:': (_c, n) => (n < 5 ? needsWork(`f${n}`) : ship),
-    });
+  test('nothing blocks → no fix; the findings stay open with their rulings', async () => {
+    const { result, labels } = await run(ARGS({ rulings: { 'slice s1:r1': waits(...ids) } }), both);
     expect(result.status).toBe('complete');
-    expect(labels.filter((l) => l.startsWith('fix:'))).toHaveLength(5);
+    expect(labels.some((l) => l.startsWith('fix:'))).toBe(false);
+    expect(result.done[0].open.map((f: any) => [f.id, f.ruling])).toEqual(ids.map((id) => [id, 'M1-R2']));
   });
 
-  test('still ends on no-progress', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')], roundsCap: 'until-approved' }), {
-      ...ok,
-      'review:senior:': () => needsWork('same'),
-    });
-    expect(result.kind).toBe('no-progress');
-  });
-
-  test('the run check ends when the same failure comes back', async () => {
-    const { result, labels } = await run(ARGS({ slices: [SLICE('s1')], roundsCap: 'until-approved', runCheck: 'rc' }), {
-      ...ok,
-      'run-check:': () => ({ pass: false, tail: 'same failure' }),
-    });
-    expect(result).toMatchObject({ kind: 'run-check-red', rounds: 2 });
-    expect(labels.filter((l) => l.startsWith('fix:run-check'))).toHaveLength(1);
-  });
-
-  test('a run check failing differently every round still stops after 3 rounds', async () => {
-    const { result, labels } = await run(ARGS({ slices: [SLICE('s1')], roundsCap: 'until-approved', runCheck: 'rc' }), {
-      ...ok,
-      'run-check:': (_c, n) => ({ pass: false, tail: `red ${n}` }),
-    });
-    expect(result).toMatchObject({ kind: 'run-check-red', rounds: 3 });
-    expect(labels.filter((l) => l.startsWith('fix:run-check'))).toHaveLength(2);
-  });
-
-  test('other strings are rejected', async () => {
-    const { result } = await run(ARGS({ roundsCap: 'forever' }), ok);
-    expect(result.kind).toBe('invalid-args');
+  test('the milestone reviewers see what was already ruled', async () => {
+    const { calls } = await run(ARGS({ rulings: { 'slice s1:r1': waits(...ids) } }), both);
+    const p = promptOf(calls, 'review:senior:milestone:r1');
+    expect(p).toContain('senior:y');
+    expect(p).toContain('M1-R2');
+    expect(promptOf(calls, 'review:senior:slice s1:r1')).not.toContain('M1-R2');
   });
 });
 
-describe('run-check fixes', () => {
-  const redOnce: Responder = (_c, n) => (n === 0 ? { pass: false, tail: 'TAIL' } : { pass: true, tail: '' });
+describe('fix and confirm', () => {
+  const first = { 'slice s1:r1': { ...blocks('senior:x'), ...waits('test:y') } };
+  const mixed = { ...ok, 'review:senior:slice': once(found('x')), 'review:test:slice': once(found('y')) };
 
-  test('the fixer gets a finding and the milestone range; its commit moves head', async () => {
-    const { result, calls } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'rc', reviewCover: 'milestone' }), {
-      ...ok,
-      'implement:': () => committed({ shas: ['impl1'] }),
-      'run-check:': redOnce,
-      'fix:run-check': () => committed({ shas: ['rcfix'] }),
+  test('only what blocks is fixed; only its reviewer confirms, on the fix commits, seeing every finding', async () => {
+    const { calls, labels, result } = await run(ARGS({ rulings: first }), {
+      ...mixed,
+      'implement:': () => committed({ shas: ['impl'], proof: proofOf('s1-E1') }),
+      'fix:': () => committed({ shas: ['fixed'], proof: proofOf('senior:x') }),
     });
-    const fix = promptOf(calls, 'fix:run-check:r1');
-    expect(fix).toContain('"id":"run-check-red"');
-    expect(fix).toContain('base0..impl1');
-    expect(result.head).toBe('rcfix');
-    expect(promptOf(calls, 'review:senior:milestone:r1')).toContain('base0..rcfix');
+    const fix = promptOf(calls, 'fix:slice s1:r1');
+    expect(fix).toContain('senior:x');
+    expect(fix).toContain('M1-R1');
+    expect(fix).not.toContain('test:y');
+    expect(labels.filter((l) => l.endsWith('slice s1:r2'))).toEqual(['review:senior:slice s1:r2']);
+    const confirm = promptOf(calls, 'review:senior:slice s1:r2');
+    for (const part of ['impl..fixed', 'senior:x', 'test:y', 'red senior:x']) expect(confirm).toContain(part);
+    expect(confirm).not.toContain('base0..');
+    expect(result.done[0]).toMatchObject({ rounds: 2, head: 'fixed' });
+    expect(result.done[0].open.map((f: any) => f.id)).toEqual(['test:y']);
   });
 
-  test('with per-slice review only, the run-check fixes get their own review', async () => {
-    const { calls, labels } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'rc' }), {
-      ...ok,
-      'implement:': () => committed({ shas: ['impl1'] }),
-      'run-check:': redOnce,
-      'fix:run-check': () => committed({ shas: ['rcfix'] }),
-    });
-    expect(labels.slice(-2)).toEqual(['review:senior:run-check fixes:r1', 'review:test:run-check fixes:r1']);
-    expect(promptOf(calls, 'review:senior:run-check fixes:r1')).toContain('impl1..rcfix');
+  test('a new finding in a confirm round comes back for a ruling', async () => {
+    const { result } = await run(ARGS({ rulings: first }), { ...mixed, 'review:senior:slice': once(found('x'), found('new')) });
+    expect(result).toMatchObject({ kind: 'needs-rulings', rulingsKey: 'slice s1:r2', missing: ['senior:new'] });
   });
 
-  test('a rejected run-check fix is an exception, not a complete milestone', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'rc' }), {
-      ...ok,
-      'run-check:': redOnce,
-      'review:senior:run-check fixes': (_c, n) => needsWork(`rc${n}`),
-    });
-    expect(result).toMatchObject({ status: 'exception', kind: 'rounds-cap', scope: 'run-check fixes' });
+  test('a finding flagged again keeps its id', async () => {
+    const { result } = await run(ARGS({ rulings: first }), { ...mixed, 'review:senior:slice': once(found('x'), found('senior:x')) });
+    expect(result.missing).toEqual(['senior:x']);
   });
 
-  test('with a milestone review, run-check fixes are not reviewed twice', async () => {
-    const { labels } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'rc', reviewCover: 'slice+milestone' }), {
-      ...ok,
-      'run-check:': redOnce,
-    });
-    expect(labels.some((l) => l.includes('run-check fixes'))).toBe(false);
-    expect(labels).toContain('review:senior:milestone:r1');
+  test('the second fix is told to replace the approach; a third is never started', async () => {
+    const rulings = { ...first, 'slice s1:r2': blocks('senior:x'), 'slice s1:r3': blocks('senior:x') };
+    const { result, calls, labels } = await run(ARGS({ rulings }), { ...mixed, 'review:senior:slice': () => found('x') });
+    expect(promptOf(calls, 'fix:slice s1:r1')).not.toContain('Replace the approach');
+    expect(promptOf(calls, 'fix:slice s1:r2')).toContain('Replace the approach');
+    expect(result).toMatchObject({ kind: 'fixes-exhausted', scope: 'slice s1', slice: 's1', findings: [{ id: 'senior:x' }] });
+    expect(labels.at(-1)).toBe('review:senior:slice s1:r3');
   });
 
-  test('a run check green the first time adds no review', async () => {
-    const { labels } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'rc' }), {
-      ...ok,
-      'run-check:': () => ({ pass: true, tail: '' }),
-    });
-    expect(labels.at(-1)).toBe('run-check:r1');
-  });
-
-  test('a per-slice security-audit also reviews the run-check fixes', async () => {
-    const { labels } = await run(
-      ARGS({ slices: [SLICE('s1')], runCheck: 'rc', reviewers: ['senior'], skills: { 'security-audit': ['slice'] } }),
-      { ...ok, 'run-check:': redOnce },
-    );
-    expect(labels.slice(-2)).toEqual(['review:senior:run-check fixes:r1', 'review:security:run-check fixes:r1']);
-  });
-
-  test("the run-check fixes' reservations and extra files are returned", async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'rc' }), {
-      ...ok,
-      'run-check:': redOnce,
-      'fix:run-check': () => committed({ extraFiles: [{ file: 'cfg.ts', reason: 'config' }] }),
-      'review:senior:run-check fixes': () => ({
-        verdict: 'APPROVED WITH RESERVATIONS',
-        findings: [{ id: 'rc-nit', summary: 'n', file: 'cfg.ts', blocking: false }],
-      }),
-    });
-    expect(result.status).toBe('complete');
-    expect(result.runCheck).toMatchObject({ rounds: 2, reviewRounds: 1, extraFiles: [{ file: 'cfg.ts' }] });
-    expect(result.runCheck.open.map((f: any) => f.id)).toEqual(['rc-nit']);
-  });
-
-  test('a fixer that commits nothing ends the run check', async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'rc' }), {
-      ...ok,
-      'run-check:': () => ({ pass: false, tail: 'red' }),
-      'fix:run-check': () => ({ status: 'committed', shas: [], summary: 'nothing to do' }),
-    });
-    expect(result).toMatchObject({ kind: 'run-check-red', summary: 'fixer committed nothing' });
-  });
-});
-
-describe('invalid args', () => {
-  test('security-audit per slice with milestone-only review → invalid-args', async () => {
-    const { result, labels } = await run(ARGS({ reviewCover: 'milestone', skills: { 'security-audit': ['slice'] } }), ok);
-    expect(result.kind).toBe('invalid-args');
-    expect(labels).toEqual([]);
-  });
-
-  test('no reviewers → invalid-args, nothing launched', async () => {
-    const { result, calls } = await run(ARGS({ reviewers: [] }), ok);
-    expect(result).toMatchObject({ kind: 'invalid-args', head: 'base0', done: [], facts: [], decisions: [] });
-    expect(calls).toHaveLength(0);
-  });
-
-  test('an answer given as a bare string → invalid-args, nothing launched', async () => {
-    const { result, calls } = await run(ARGS({ answers: { 'implement:s2': 'use EUR' } }), ok);
-    expect(result.kind).toBe('invalid-args');
-    expect(result.problems.join(' ')).toContain('list of strings');
-    expect(calls).toHaveLength(0);
-    const nonString = await run(ARGS({ answers: { 'implement:s1': [1] } }), ok);
-    expect(nonString.result.kind).toBe('invalid-args');
-    expect(nonString.calls).toHaveLength(0);
-  });
-
-  test('unknown reviewer, unknown cover and missing fields → invalid-args', async () => {
-    for (const over of [{ reviewers: ['bob'] }, { reviewCover: 'sometimes' }, { workspace: '' }, { baseSha: undefined }]) {
-      expect((await run(ARGS(over), ok)).result.kind).toBe('invalid-args');
-    }
-  });
-});
-
-describe('meta', () => {
-  test('the meta block is a literal with a name and a description, and stripping it keeps the body', () => {
-    const literal = SOURCE.match(META)![0].replace(/^export const meta = /, '').replace(/;$/, '');
-    const meta = new Function(`return (${literal})`)();
-    expect(meta.name).toBe('conveyor-run');
-    expect(typeof meta.description).toBe('string');
-    expect(body()).toContain('return { status: \'complete\'');
+  test('a fixer that commits nothing stops the run', async () => {
+    const { result } = await run(ARGS({ rulings: first }), { ...mixed, 'fix:': () => committed({ shas: [] }) });
+    expect(result).toMatchObject({ kind: 'fixer-blocked', scope: 'slice s1' });
   });
 });
 
 describe('milestone end', () => {
-  test('simplify at milestone end runs after the run check and before the milestone review, over the whole milestone', async () => {
+  const red = { pass: false, tail: 'TAIL-RED' };
+
+  test('the milestone review covers every commit and expectation, and its fixes come before the run check', async () => {
     const { calls, labels } = await run(
-      ARGS({ slices: [SLICE('s1')], reviewCover: 'milestone', runCheck: 'rc', skills: { simplify: ['milestone'] } }),
-      { ...ok, 'run-check:': () => ({ pass: true, tail: '' }), 'simplify:': () => committed({ shas: ['msimp'] }) },
+      ARGS({ slices: [SLICE('s1'), SLICE('s2')], runCheck: 'rc', rulings: { 'milestone:r1': blocks('senior:m') } }),
+      { ...ok, 'review:senior:milestone': once(found('m')), 'fix:': () => committed({ shas: ['last'] }) },
     );
-    const i = labels.indexOf('run-check:r1');
-    expect(labels.slice(i)).toEqual(['run-check:r1', 'simplify:milestone', 'review:senior:milestone:r1', 'review:test:milestone:r1']);
-    expect(promptOf(calls, 'simplify:milestone')).toContain('base0..');
-    expect(promptOf(calls, 'review:senior:milestone:r1')).toContain('base0..msimp');
+    const p = promptOf(calls, 'review:senior:milestone:r1');
+    for (const part of ['base0..', 's1 works', 's2 works']) expect(p).toContain(part);
+    expect(labels.slice(-3)).toEqual(['fix:milestone:r1', 'review:senior:milestone:r2', 'run-check:r1']);
   });
 
-  for (const cover of ['milestone', 'slice+milestone']) {
-    test(`security-audit ['milestone'] joins the milestone review with cover ${cover}`, async () => {
-      const { labels } = await run(ARGS({ slices: [SLICE('s1')], reviewCover: cover, skills: { 'security-audit': ['milestone'] } }), ok);
-      expect(labels).toContain('review:security:milestone:r1');
-      expect(labels.filter((l) => l.startsWith('review:security:'))).toEqual(['review:security:milestone:r1']);
+  test('red → fix with the tail → green → the fix is reviewed; no new commits, so that check stands', async () => {
+    const { result, calls, labels } = await run(ARGS({ runCheck: "a && echo 'ok'" }), { ...ok, 'run-check:': once(red, { pass: true, tail: '' }) });
+    expect(result.status).toBe('complete');
+    expect(labels.slice(labels.indexOf('run-check:r1'))).toEqual([
+      'run-check:r1', 'fix:run-check:r1', 'run-check:r2', 'review:senior:run-check fixes 1:r1', 'review:test:run-check fixes 1:r1',
+    ]);
+    expect(promptOf(calls, 'fix:run-check:r1')).toContain('TAIL-RED');
+    expect(promptOf(calls, 'run-check:r1')).toContain(`rtk proxy sh -c 'a && echo '\\''ok'\\'''`);
+    expect(promptOf(calls, 'run-check:r1')).toContain('at least every 4 minutes');
+    expect(calls.find((c) => c.label === 'run-check:r1')!.opts.model).toBe('haiku');
+  });
+
+  test('commits made by that review are checked again, so the last check is on the final head', async () => {
+    const { result, labels } = await run(ARGS({ runCheck: 'rc', rulings: { 'run-check fixes 1:r1': blocks('senior:z') } }), {
+      ...ok,
+      'run-check:': once(red, { pass: true, tail: '' }),
+      'review:senior:run-check': once(found('z')),
+    });
+    expect(result.status).toBe('complete');
+    expect(labels.slice(-3)).toEqual(['fix:run-check fixes 1:r1', 'review:senior:run-check fixes 1:r2', 'run-check:r3']);
+  });
+
+  test('red after two fixes → fixes-exhausted; the second was told to replace the approach', async () => {
+    const { result, calls, labels } = await run(ARGS({ runCheck: 'rc' }), { ...ok, 'run-check:': () => red });
+    expect(result).toMatchObject({ kind: 'fixes-exhausted', scope: 'run-check', tail: 'TAIL-RED' });
+    expect(promptOf(calls, 'fix:run-check:r2')).toContain('Replace the approach');
+    expect(labels.at(-1)).toBe('run-check:r3');
+  });
+});
+
+describe('exceptions', () => {
+  const finding = { 'review:senior:slice': () => found('x') };
+  const rulings = { 'slice s1:r1': blocks('senior:x') };
+  const red = { 'run-check:': () => ({ pass: false, tail: 't' }) };
+  const cases: Array<[string, Record<string, any>, Record<string, Responder>, Record<string, any>, string]> = [
+    ['draft question', {}, { 'draft:': () => question }, { kind: 'question', slice: 's1', answerKey: 'draft:s1:d1', questions: ['which?'], facts: ['F-Q'] }, 'draft:s1:d1'],
+    ['draft null', {}, { 'draft:': () => null }, { kind: 'implementer-null' }, 'draft:s1:d1'],
+    ['architect question', {}, { 'design:': () => question }, { kind: 'question', answerKey: 'design:s1:d1' }, 'design:s1:d1'],
+    ['architect null', {}, { 'design:': () => null }, { kind: 'architect-null' }, 'design:s1:d1'],
+    ['implementer question', {}, { 'implement:': () => question }, { kind: 'question', answerKey: 'implement:s1' }, 'implement:s1'],
+    ['implementer blocked', {}, { 'implement:': () => blocked }, { kind: 'implementer-blocked', hookLog: 'red', facts: ['F-B'] }, 'implement:s1'],
+    ['simplify null', {}, { 'simplify:': () => null }, { kind: 'simplify-null', slice: 's1' }, 'simplify:slice s1'],
+    ['simplify blocked', {}, { 'simplify:': () => blocked }, { kind: 'simplify-blocked', slice: 's1' }, 'simplify:slice s1'],
+    ['one reviewer null', {}, { 'review:test:': () => null }, { kind: 'reviewers-null', slice: 's1', missing: ['test'] }, 'review:test:slice s1:r1'],
+    ['fixer null', { rulings }, { ...finding, 'fix:': () => null }, { kind: 'fixer-null', slice: 's1', scope: 'slice s1' }, 'fix:slice s1:r1'],
+    ['fixer question', { rulings }, { ...finding, 'fix:': () => question }, { kind: 'question', answerKey: 'fix:slice s1:r1' }, 'fix:slice s1:r1'],
+    ['run check null', { runCheck: 'rc' }, { 'run-check:': () => null }, { kind: 'run-check-null' }, 'run-check:r1'],
+    ['run-check fixer blocked', { runCheck: 'rc' }, { ...red, 'fix:': () => blocked }, { kind: 'fixer-blocked', scope: 'run-check' }, 'fix:run-check:r1'],
+  ];
+  for (const [name, over, responders, expected, last] of cases) {
+    test(`${name} → ${expected.kind}, and nothing runs after it`, async () => {
+      const { result, labels } = await run(ARGS(over), { ...ok, ...responders });
+      expect(result).toMatchObject({ status: 'exception', ...expected });
+      expect(labels.at(-1)).toBe(last);
     });
   }
 
-  test("the milestone review's reservations and extra files are returned", async () => {
-    const { result } = await run(ARGS({ slices: [SLICE('s1')], reviewCover: 'milestone' }), {
+  test('an exception carries the finished slices and the head', async () => {
+    const { result } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2')] }), {
       ...ok,
-      'review:senior:milestone': (_c, n) =>
-        n === 0 ? needsWork('m') : { verdict: 'APPROVED WITH RESERVATIONS', findings: [{ id: 'm-nit', summary: 'n', file: 'a.ts', blocking: false }] },
-      'fix:milestone': () => committed({ extraFiles: [{ file: 'm.ts', reason: 'r' }] }),
+      'implement:s1': () => committed({ shas: ['h1'], proof: proofOf('s1-E1') }),
+      'implement:s2': () => blocked,
     });
-    expect(result.milestone).toMatchObject({ rounds: 2, extraFiles: [{ file: 'm.ts' }] });
-    expect(result.milestone.open.map((f: any) => f.id)).toEqual(['m-nit']);
+    expect(result).toMatchObject({ slice: 's2', head: 'h1', done: [{ slice: 's1', base: 'base0', head: 'h1', rounds: 1 }] });
+  });
+});
+
+describe('resume', () => {
+  const responders = { ...ok, 'review:senior:slice': once(found('x'), found('x')) };
+  const same = (a: Call[], b: Call[], n: number) => expect(b.slice(0, n).map((c) => [c.prompt, c.opts])).toEqual(a.slice(0, n).map((c) => [c.prompt, c.opts]));
+
+  test('rulings change no call made before the stop', async () => {
+    const stopped = await run(ARGS(), responders);
+    const resumed = await run(ARGS({ rulings: { 'slice s1:r1': blocks('senior:x') } }), responders);
+    same(stopped.calls, resumed.calls, stopped.calls.length);
+    expect(resumed.labels[stopped.calls.length]).toBe('fix:slice s1:r1');
+    const again = await run(ARGS({ rulings: { 'slice s1:r1': blocks('senior:x'), 'slice s1:r2': waits('senior:x') } }), responders);
+    same(resumed.calls, again.calls, resumed.calls.length);
   });
 
-  test('agents run in their phase group', async () => {
-    const { calls } = await run(ARGS({ slices: [SLICE('s1')], runCheck: 'rc' }), { ...ok, 'run-check:': () => ({ pass: true, tail: '' }) });
-    expect(calls.find((c) => c.label === 'implement:s1')!.opts.phase).toBe('Slice s1 · s1');
-    expect(calls.find((c) => c.label === 'review:senior:slice s1:r1')!.opts.phase).toBe('Slice s1 · s1');
-    expect(calls.find((c) => c.label === 'run-check:r1')!.opts.phase).toBe('Milestone end');
+  test('an answer rides at the end of the asking prompt only', async () => {
+    const before = await run(ARGS(), ok);
+    const after = await run(ARGS({ answers: { 'implement:s1': ['use v2'] } }), ok);
+    const i = after.labels.indexOf('implement:s1');
+    same(before.calls, after.calls, i);
+    expect(after.calls[i].prompt.trimEnd().endsWith('- use v2')).toBe(true);
+    expect(after.calls.filter((c) => c.prompt.includes('use v2'))).toHaveLength(1);
+  });
+
+  test('what changes between runs comes after what stays the same', async () => {
+    const { calls } = await run(ARGS({ standards: 'NOTES', answers: { 'review:senior:milestone:r1': ['ANSWER'] }, rulings: { 'slice s1:r1': waits('senior:x') } }), {
+      ...ok,
+      'implement:': (c) => ({ ...implemented(c), facts: ['FACT'] }),
+      'review:senior:slice': () => found('x'),
+    });
+    const p = promptOf(calls, 'review:senior:milestone:r1');
+    const at = ['NOTES', 'Workspace: ', 'First review', 's1 works', 'M1-R2', 'FACT', 'ANSWER'].map((part) => p.indexOf(part));
+    expect(at[0]).toBe(0);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+  });
+
+  test('answers reach a reviewer and the run check', async () => {
+    const { calls } = await run(ARGS({ runCheck: 'rc', answers: { 'review:senior:slice s1:r1': ['A1'], 'run-check:r1': ['A2'] } }), ok);
+    expect(promptOf(calls, 'review:senior:slice s1:r1')).toContain('A1');
+    expect(promptOf(calls, 'review:test:slice s1:r1')).not.toContain('A1');
+    expect(promptOf(calls, 'run-check:r1')).toContain('A2');
+  });
+});
+
+describe('the paystack reviewer', () => {
+  const PAYSTACK = { repo: '/repo', skill: '/skills/ps', safety: 'SAFETY-RULES' };
+  const L = 'review:paystack:slice s1:r1';
+  const row = (id: string) => ({ id, file: 'a.ts', severity: 'high', summary: `${id} is wrong` });
+  const steps: Record<string, Responder> = {
+    ...ok,
+    'review:paystack:': (c) => {
+      if (c.label.includes(':prepare')) return { ok: true, checkout: '/co', scratch: '/scr', base: 'B', head: 'H', about: '/ab' };
+      if (c.label.includes(':combine')) return { ok: true, candidates: 1 };
+      if (c.label.includes(':show')) return { ok: true, total: 0, raised: 1, findings: [] };
+      return { file: 'x' };
+    },
+  };
+  const args = (over = {}) => ARGS({ reviewers: ['paystack'], paystack: PAYSTACK, ...over });
+  const shows = (n: number): Responder => (_c, i) => (i < n ? { ok: true, total: 1, raised: 1, findings: [row('p')] } : { ok: true, total: 0, raised: 1, findings: [] });
+
+  test('runs prepare, find, combine, check, show with the skill folder and the slice expectations', async () => {
+    const { calls, labels, result } = await run(args(), steps);
+    expect(result.status).toBe('complete');
+    expect(labels.filter((l) => l.startsWith(L))).toEqual(['prepare', 'find', 'combine', 'check', 'show'].map((s) => `${L}:${s}`));
+    expect(promptOf(calls, `${L}:prepare`)).toContain(`'/repo/.conveyor/m1/paystack.py' 'start' '/skills/ps' '/repo' 'base0' '/repo/.conveyor/m1/about/s1.md'`);
+    const find = promptOf(calls, `${L}:find`);
+    for (const part of ['instructions: /skills/ps/references', 'checkout: /co', 'SAFETY-RULES', 's1 works']) expect(find).toContain(part);
+    expect(calls.find((c) => c.label === `${L}:find`)!.opts.agentType).toBe('paystack-reviewer');
+    expect(calls.find((c) => c.label === `${L}:check`)!.opts.agentType).toBe('paystack-verifier');
+  });
+
+  test('a confirm round reads the fix commits and checks the findings that blocked', async () => {
+    const { calls, result } = await run(args({ rulings: { 'slice s1:r1': blocks('paystack:p') } }), {
+      ...steps,
+      'implement:': () => committed({ shas: ['impl'], proof: proofOf('s1-E1') }),
+      'review:paystack:slice s1:r1:show': shows(1),
+    });
+    expect(result.status).toBe('complete');
+    const r2 = 'review:paystack:slice s1:r2';
+    expect(promptOf(calls, `${r2}:prepare`)).toContain("'impl'");
+    expect(promptOf(calls, `${r2}:combine`)).toContain("'/repo/.conveyor/m1/reviews/slice-s1-r1.json' 'p'");
+    expect(promptOf(calls, `${r2}:find`)).toContain('paystack:p');
+    expect(promptOf(calls, `${L}:combine`)).not.toContain('reviews/');
+  });
+
+  test('an agent without a good file runs once more, then the review counts as missing', async () => {
+    const { labels, result } = await run(args(), { ...steps, [`${L}:combine`]: () => ({ ok: false, error: 'bad json' }) });
+    expect(labels.filter((l) => l.startsWith(`${L}:find`))).toEqual([`${L}:find`, `${L}:find:again`]);
+    expect(result).toMatchObject({ kind: 'reviewers-null', missing: ['paystack'] });
+  });
+
+  test('findings lost on the way to the script count as a missing review', async () => {
+    const { result } = await run(args(), { ...steps, [`${L}:show`]: () => ({ ok: true, total: 2, raised: 2, findings: [row('p')] }) });
+    expect(result).toMatchObject({ kind: 'reviewers-null', missing: ['paystack'] });
+  });
+
+  test('an answer to the review re-runs its first step too', async () => {
+    const { calls } = await run(args({ answers: { [L]: ['environment fixed'] } }), steps);
+    expect(promptOf(calls, `${L}:prepare`)).toContain('environment fixed');
+  });
+});
+
+describe('invalid args', () => {
+  const cases: Array<[string, Record<string, any>, string]> = [
+    ['no reviewers', { reviewers: [] }, 'reviewer'],
+    ['an unknown reviewer', { reviewers: ['bob'] }, 'reviewers must'],
+    ['no slices', { slices: undefined }, 'slices'],
+    ['no expectations', { slices: [SLICE('s1', { expectations: undefined })] }, 's1 needs expectations'],
+    ['empty expectations', { slices: [SLICE('s1', { expectations: [] })] }, 's1 needs expectations'],
+    ['an expectation without text', { slices: [SLICE('s1', { expectations: [{ id: 'E1' }] })] }, 's1 needs expectations'],
+    ['an expectation id used twice', { slices: [SLICE('s1'), SLICE('s2', { expectations: [{ id: 's1-E1', text: 't' }] })] }, 's1-E1'],
+    ['an answer that is not a list', { answers: { 'implement:s1': 'x' } }, 'answers'],
+    ['a ruling without an id', { rulings: { 'slice s1:r1': { x: { blocks: true } } } }, 'rulings'],
+    ['a ruling without a decision', { rulings: { 'slice s1:r1': { x: { ruling: 'M1-R1' } } } }, 'rulings'],
+    ['paystack without its folders', { reviewers: ['paystack'] }, 'paystack'],
+  ];
+  for (const [name, over, problem] of cases) {
+    test(`${name} is refused before anything runs`, async () => {
+      const { result, labels } = await run(ARGS(over), ok);
+      expect(result).toMatchObject({ status: 'exception', kind: 'invalid-args' });
+      expect(result.problems.join('\n')).toContain(problem);
+      expect(labels).toEqual([]);
+    });
+  }
+});
+
+describe('meta', () => {
+  const nameOf = (source: string) => new Function(`return (${source.match(META)![0].replace(/^export const meta = /, '').replace(/;$/, '')})`)().name;
+
+  test('is a literal whose name the seed can replace', () => {
+    expect(nameOf(SOURCE)).toBe('conveyor-run');
+    expect(nameOf(SOURCE.replace("name: 'conveyor-run',", "name: 'm7 · auth',"))).toBe('m7 · auth');
+    expect(body()).toContain("return { status: 'complete'");
   });
 });
 
 describe('live status', () => {
-  test('a phase is named by the slice title, else its first commit subject without the conventional prefix', async () => {
-    const titled = { ...SLICE('s1'), title: 'token check' };
-    const scoped = { ...SLICE('s2'), commits: [{ files: ['a.ts'], message: 'feat(auth)!: add refresh\n\nbody' }] };
-    const { calls } = await run(ARGS({ slices: [titled, scoped] }), ok);
-    expect(calls.find((c) => c.label === 'implement:s1')!.opts.phase).toBe('Slice s1 · token check');
-    expect(calls.find((c) => c.label === 'implement:s2')!.opts.phase).toBe('Slice s2 · add refresh');
+  test('a phase is named by the slice title, else by its first commit without the prefix', async () => {
+    const scoped = SLICE('s2', { commits: [{ files: ['a.ts'], message: 'feat(auth)!: add refresh\n\nbody' }] });
+    const { calls } = await run(ARGS({ slices: [SLICE('s1', { title: 'token check' }), scoped], runCheck: 'rc' }), ok);
+    const phase = (label: string) => calls.find((c) => c.label === label)!.opts.phase;
+    expect(phase('implement:s1')).toBe('Slice s1 · token check');
+    expect(phase('implement:s2')).toBe('Slice s2 · add refresh');
+    expect(phase('run-check:r1')).toBe('Milestone end');
   });
 
-  test('the status line follows each step, through a fix round, to completion', async () => {
-    const { logs } = await run(ARGS({ slices: [SLICE('s1')] }), {
-      ...ok,
-      'review:senior:slice s1': (_c, n) => (n === 0 ? needsWork('x') : { verdict: 'SHIP IT', findings: [] }),
-    });
-    expect(logs[0]).toBe('s1 (1/1) · implementing: s1');
-    expect(logs).toContain('s1 (1/1) · review r1 (senior, test)');
-    expect(logs.some((l) => l.startsWith('s1 (1/1) · fixing 1 blocker(s) from r1: '))).toBe(true);
-    expect(logs).toContain('s1 (1/1) · re-review r2 (senior)');
-    expect(logs.at(-1)).toMatch(/^milestone end · complete: 1 slice\(s\), head /);
-  });
-
-  test('an exception says where it stopped and the answer key', async () => {
-    const { logs } = await run(ARGS(), { ...ok, 'implement:s2': () => ({ status: 'question', summary: 'q', questions: ['?'] }) });
-    expect(logs.at(-1)).toBe('s2 (2/2) · stopped: question (answer key implement:s2)');
-  });
-
-  test("seed's name stamp replaces exactly the meta name and leaves a parseable literal", () => {
-    const stamped = SOURCE.replace("name: 'conveyor-run',", "name: 'arch-m7 · auth middleware',");
-    expect(stamped).not.toBe(SOURCE);
-    const literal = stamped.match(META)![0].replace(/^export const meta = /, '').replace(/;$/, '');
-    expect(new Function(`return (${literal})`)().name).toBe('arch-m7 · auth middleware');
+  test('the last line says where the run stopped and which key resumes it', async () => {
+    const asked = await run(ARGS(), { ...ok, 'implement:': () => question });
+    expect(asked.logs.at(-1)).toBe('s1 (1/1) · stopped: question (answer key implement:s1)');
+    const ruled = await run(ARGS(), { ...ok, 'review:senior:': () => found('x') });
+    expect(ruled.logs.at(-1)).toBe('s1 (1/1) · stopped: needs-rulings (rulings key slice s1:r1)');
+    expect((await run(ARGS(), ok)).logs.at(-1)).toMatch(/^milestone end · complete: 1 slice\(s\), head /);
   });
 });
 
 describe('schemas', () => {
-  test('every schema passed to agent() has type object and required ⊆ properties', async () => {
-    const { calls } = await run(
-      ARGS({ skills: { simplify: ['slice'], 'security-audit': ['slice'] }, reviewCover: 'slice+milestone', runCheck: 'x' }),
-      {
-        ...ok,
-        'run-check:': () => ({ pass: true, tail: '' }),
-        'review:senior:slice s1': (_c, n) => (n === 0 ? needsWork('q') : ship),
-      },
-    );
-    const schemas = calls.map((c) => c.opts.schema);
-    expect(schemas.every(Boolean)).toBe(true);
+  test('every schema has type object and requires only what it names', async () => {
+    const { calls } = await run(ARGS({ runCheck: 'x' }), ok);
     const check = (s: any): void => {
       expect(s.type).toBe('object');
       for (const r of s.required ?? []) expect(Object.keys(s.properties)).toContain(r);
-      for (const p of Object.values<any>(s.properties)) {
-        if (p.type === 'object') check(p);
-        if (p.type === 'array' && p.items?.type === 'object') check(p.items);
-      }
+      for (const p of Object.values<any>(s.properties)) if (p.items?.type === 'object') check(p.items);
     };
-    new Set(schemas).forEach(check);
-    expect(new Set(schemas).size).toBeGreaterThanOrEqual(3); // IMPL, VERDICT, CHECK_RESULT
+    const schemas = new Set(calls.map((c) => c.opts.schema));
+    schemas.forEach(check);
+    expect(schemas.size).toBe(5); // draft, design, commit, findings, run check
   });
 });
