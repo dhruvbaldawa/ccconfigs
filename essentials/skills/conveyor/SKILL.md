@@ -68,7 +68,7 @@ Not sure which it is → it is Dhruv's. If running something can settle a questi
 
 Arm a Monitor on the run's transcript dir (from the Workflow result):
 `bun <skill-dir>/scripts/watch-run.ts <transcriptDir>`, with `timeout_ms: 1800000`.
-- When it expires, re-arm it. On a subscription, Claude Code keeps this session's prompt cache for an hour, so keep the expiry well under that: each wake refreshes the cache ("Guard the context and its cache" in the principles).
+- When it expires, re-arm it. On a subscription, Claude Code keeps this session's prompt cache for an hour, so keep the expiry well under that: each wake refreshes the cache ("The cache in Claude Code" in `~/.claude/rules/main-session.md`).
 - The watcher keeps its state in the transcript dir, so a re-armed watcher never repeats an event.
 
 | Event | You do |
@@ -119,7 +119,7 @@ Messages go one way: subagents may SendMessage to `"main"`, and you never reply 
 
 You are its only writer; subagents read it first and report facts, decisions and questions through their results. No size budget for now.
 
-- **Principles**: `~/.claude/rules/principles.md`, copied whole at seed.
+- **Principles**: `~/.claude/rules/principles.md`, copied whole at seed. Leave out `main-session.md`: it is for you, not for subagents.
 - **Code standards**: `~/.claude/rules/code.md` and the code rules of the repo CLAUDE.md, copied at seed. The builder, fixer and architect don't load CLAUDE.md, and the reviewers judge against these.
 - **Mechanics**:
   - the seed answers;
@@ -146,7 +146,7 @@ Record a ruling, then pull the lever: usually an answer keyed to the call that s
 
 ## Finish
 
-1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id> · <check, once it has one>`. That file is kept across milestones. For a cause seen twice, use the first that fits, as "Put a rule where it can't be skipped" says: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
+1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id> · <check, once it has one>`. That file is kept across milestones. For a cause seen twice, use the first that fits, as "Put a rule where it can't be skipped" in `~/.claude/rules/main-session.md` says: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
    - Prove the check: put the original mistake back and see it caught.
    - Propose it to Dhruv as its own change, outside the milestone's commits.
 2. **Move lasting rulings** to the project's `DESIGN.md`, as a proposed change.
