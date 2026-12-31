@@ -1,5 +1,5 @@
 {
-  "description": "Gives a session its open items and conveyor runs back after a compaction or a resume",
+  "description": "Gives every subagent the rules for subagents, and a session its open items and conveyor runs back after a compaction or a resume",
   "hooks": {
     "SessionStart": [
       {
@@ -9,6 +9,17 @@
             "type": "command",
             "command": "command -v bun >/dev/null || exit 0; bun \"$CLAUDE_PLUGIN_ROOT/skills/conveyor/scripts/open-items.ts\" hook",
             "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PLUGIN_ROOT/hooks/subagent-rules.sh\"",
+            "timeout": 10
           }
         ]
       }

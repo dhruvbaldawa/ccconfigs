@@ -14,10 +14,10 @@ export const meta = {
 const settings = args
 // settings:end
 const WS = settings.workspace                     // absolute path to .conveyor/<milestone>
-const SLICES = settings.slices                    // [{ id, title?, planExcerpt, commits, expectations: [{ id, text }], draft?, risk? }]
+const SLICES = settings.slices                    // [{ id, title?, planExcerpt, commits, expectations: [{ id, text }], draft? }]
 const CHECK = settings.checkCommand               // commit tier; the pre-commit hook runs it
 const RUN_CHECK = settings.runCheck || null       // optional run tier, on the final head
-const REVIEWERS = settings.reviewers || []        // 'senior', 'test', or { name, agent } for one of your own
+const REVIEWERS = settings.reviewers || []        // [{ name, agent, slices? }]; with slices it joins only those, and the milestone review
 const ANSWERS = settings.answers || {}            // { <label of the asking call>: [answer, ...] }
 const RULINGS = settings.rulings || {}            // { '<scope>:r<round>': { <finding id>: { blocks, ruling } } }
 const ROUNDS = settings.rounds || {}              // { '<scope>:r<round>': { architect?, full? } }, what a ruling asks for besides a fix
@@ -25,16 +25,17 @@ const STANDARDS = settings.standards || ''        // short orchestrator-specific
 const DRAFTS = 2, FIXES = 2                   // past these, the plan or the approach is wrong, and the orchestrator decides
 let head = settings.baseSha                       // commit ranges start here
 
-const TYPE = { senior: 'essentials:senior-engineer-reviewer', test: 'essentials:test-reviewer' }
-const reviewers = REVIEWERS.map(r => typeof r === 'string' ? { name: r, agent: TYPE[r] } : r)
-const AGENT = Object.fromEntries(reviewers.map(r => [r.name, r.agent]))
+const AGENT = Object.fromEntries(REVIEWERS.map(r => [r.name, r.agent]))
+const reviewersOf = sliceId => REVIEWERS.filter(r => !r.slices || r.slices.includes(sliceId)).map(r => r.name)
 const isMap = x => !!x && typeof x === 'object' && !Array.isArray(x)
 
 const invalid = []
 if (!WS || !CHECK || !head || !Array.isArray(SLICES)) invalid.push('workspace, checkCommand, baseSha and slices are required')
 if (!REVIEWERS.length) invalid.push('reviewers must name at least one reviewer, or commits go unreviewed')
-if (reviewers.some(r => !r.agent || !/^\w+$/.test(r.name))) invalid.push('reviewers must be senior, test, or { name, agent } with a one-word name')
-if (new Set([...reviewers.map(r => r.name), 'security']).size <= reviewers.length) invalid.push('a reviewer name is used twice; security is taken')
+if (REVIEWERS.some(r => !r.agent || !/^\w+$/.test(r.name))) invalid.push('reviewers must be { name, agent, slices? } with a one-word name')
+if (new Set(REVIEWERS.map(r => r.name)).size < REVIEWERS.length) invalid.push('a reviewer name is used twice')
+for (const id of REVIEWERS.flatMap(r => r.slices || [])) if (!(SLICES || []).some(s => s.id === id)) invalid.push('a reviewer names slice ' + id + ', which does not exist')
+for (const s of Array.isArray(SLICES) ? SLICES : []) if (!reviewersOf(s.id).length) invalid.push('slice ' + s.id + ' has no reviewer')
 if (Array.isArray(SLICES) && SLICES.some(s => !/^[\w.-]+$/.test(s.id) || s.id === 'milestone')) invalid.push('slice ids are letters, digits, dots, dashes and underscores, and not "milestone"')
 const expectationIds = []
 for (const slice of Array.isArray(SLICES) ? SLICES : []) {
@@ -127,7 +128,7 @@ const answered = key => (ANSWERS[key] || []).length
 // What the current work is for and the rulings that apply to it. The prompt only names the file: a new ruling must not
 // change the prompt of a step that already ran, or a resume would run it again.
 let about = 'about/milestone.md'
-const RUN = 'Nobody can answer you while you work: return what needs a decision as a question or a finding. The workspace files are the orchestrator\'s; reviewers may add scratch files. ' +
+const RUN = 'Nobody can answer you while you work: return what needs a decision as a question or a finding. If you have SendMessage, you may tell "main" what it should know now; never wait for a reply, and message nobody else. The workspace files are the orchestrator\'s; reviewers may add scratch files. ' +
   'Facts and decisions you return go to every later agent, so give only what they need, one line each.\n'
 const prompt = (body, label) => (STANDARDS ? STANDARDS + '\n' : '') +
   'Workspace: ' + WS + ' (read context.md there first, then ' + about + ': what this is for and the rulings that apply). Commit tier: ' + CHECK + '\n' + RUN + body + carried() + answered(label)
@@ -178,9 +179,8 @@ const replaceApproach = n => n < FIXES ? '' :
   '\nAn earlier fix did not settle this. Replace the approach: do not add to it. Say in decisions which assumption was wrong.'
 
 // known: findings already ruled on elsewhere.
-async function reviewLoop({ scope, base, risk, P, expectations, proof, known }) {
+async function reviewLoop({ scope, base, everyone, P, expectations, proof, known }) {
   const ledger = []         // every finding of this scope with its ruling
-  const everyone = reviewers.map(r => r.name).concat(risk ? ['security'] : [])
   let asked = everyone
   let blockers = [], fixBase = null, fixProof = [], full = true
   for (let round = 1; ; round++) {
@@ -197,10 +197,8 @@ async function reviewLoop({ scope, base, risk, P, expectations, proof, known }) 
         '\nProof the fixer gave: ' + JSON.stringify(fixProof)
     const reviews = (await parallel(asked.map(k => async () => {
       const label = 'review:' + k + ':' + scope + ':r' + round
-      const v = await agent(prompt(
-        (k === 'security' ? 'Invoke the security-audit skill in focused-review mode on commit range ' + range + '. Do not spawn agents. Return its results as findings.\n' : '') +
-        task + '\n' + context + '\nHook log from the last commit: ' + (lastHookLog || '(missing: run the commit tier yourself)'), label),
-        { label, schema: FINDINGS, phase: P, ...(AGENT[k] ? { agentType: AGENT[k] } : {}) })
+      const v = await agent(prompt(task + '\n' + context + '\nHook log from the last commit: ' + (lastHookLog || '(missing: run the commit tier yourself)'), label),
+        { label, schema: FINDINGS, phase: P, agentType: AGENT[k] })
       return v && { k, v }
     }))).filter(Boolean)
     // A reviewer without a result is an exception: its silence is neither approval nor rejection.
@@ -304,12 +302,11 @@ for (const [i, slice] of SLICES.entries()) {
 
   say('simplifying')
   const simple = await work('simplify', 'simplify:' + scope,
-    'Invoke the simplify skill on commit range ' + base + '..' + head + ' (' + scope + '). Apply its edits, run the tests that cover what you changed, then commit through the pre-commit hook as new commits whose messages describe the change only, with a conventional-commit subject such as `refactor(scope): what changed` (never --no-verify or --amend). No edits worth making → status committed with no shas. ' +
-    'Report hookLog: the tail of the last hook run, then `git status --porcelain` after your last commit. A path you edited still showing there means the hook passed on code the commit lacks → status blocked with that output.',
-    { schema: COMMITS, phase: P })
+    'Simplify commit range ' + base + '..' + head + ' (' + scope + ').',
+    { agentType: 'essentials:simplifier', schema: COMMITS, phase: P })
   if (simple.exception) return simple.exception
 
-  const review = await reviewLoop({ scope, base, risk: slice.risk, P, expectations: slice.expectations, proof, known: [] })
+  const review = await reviewLoop({ scope, base, everyone: reviewersOf(slice.id), P, expectations: slice.expectations, proof, known: [] })
   if (review.exception) return review.exception
   ledger.push(...review.ledger)
   done.push({ slice: slice.id, base, head, rounds: review.rounds, extraFiles: impl.r.extraFiles || [], open: review.open })
@@ -321,7 +318,7 @@ where = 'milestone end'
 current = {}
 about = 'about/milestone.md'
 const P = 'Milestone end'
-const whole = { risk: SLICES.some(s => s.risk), P, expectations: SLICES.flatMap(s => s.expectations), proof: allProof }
+const whole = { everyone: REVIEWERS.map(r => r.name), P, expectations: SLICES.flatMap(s => s.expectations), proof: allProof }
 
 const milestone = await reviewLoop({ ...whole, scope: 'milestone', base: settings.baseSha, known: ledger })
 if (milestone.exception) return milestone.exception

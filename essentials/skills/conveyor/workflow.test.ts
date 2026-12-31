@@ -59,6 +59,10 @@ async function run(args: Record<string, any>, responders: Record<string, Respond
   return { result, calls, logs, labels: calls.map((c) => c.label) };
 }
 
+const REVIEWERS = [
+  { name: 'senior', agent: 'essentials:senior-engineer-reviewer' },
+  { name: 'test', agent: 'essentials:test-reviewer' },
+];
 const SLICE = (id: string, over: Record<string, any> = {}) => ({
   id,
   planExcerpt: `do ${id}`,
@@ -71,7 +75,7 @@ const ARGS = (over: Record<string, any> = {}) => ({
   baseSha: 'base0',
   slices: [SLICE('s1')],
   checkCommand: 'make check',
-  reviewers: ['senior', 'test'],
+  reviewers: REVIEWERS,
   ...over,
 });
 
@@ -140,7 +144,7 @@ describe('the flow', () => {
     expect(type('draft:s1:d1')).toBe('essentials:implementer');
     expect(type('design:s1:d1')).toBe('essentials:architect');
     expect(type('implement:s1')).toBe('essentials:implementer');
-    expect(type('simplify:slice s1')).toBeUndefined();
+    expect(type('simplify:slice s1')).toBe('essentials:simplifier');
     expect(type('review:senior:slice s1:r1')).toBe('essentials:senior-engineer-reviewer');
     expect(type('review:test:slice s1:r1')).toBe('essentials:test-reviewer');
     expect(type('fix:slice s1:r1')).toBe('essentials:fixer');
@@ -161,12 +165,20 @@ describe('the flow', () => {
     expect(promptOf(calls, 'review:senior:slice s1:r1')).toContain('missing');
   });
 
-  test('security joins only slices marked as a risk, and the milestone review when there is one', async () => {
-    const security = (labels: string[]) => labels.filter((l) => l.startsWith('review:security:'));
-    const { labels, calls } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2', { risk: true })] }), ok);
-    expect(security(labels)).toEqual(['review:security:slice s2:r1', 'review:security:milestone:r1']);
-    expect(promptOf(calls, 'review:security:slice s2:r1')).toContain('security-audit');
-    expect(security((await run(ARGS(), ok)).labels)).toEqual([]);
+  test('a reviewer with slices joins only those, and always the milestone review', async () => {
+    const extra = { name: 'security', agent: 'essentials:security-reviewer', slices: ['s2'] };
+    const slices = [SLICE('s1'), SLICE('s2')];
+    const { calls, labels } = await run(ARGS({ slices, reviewers: [...REVIEWERS, extra] }), ok);
+    expect(labels.filter((l) => l.startsWith('review:security:'))).toEqual(['review:security:slice s2:r1', 'review:security:milestone:r1']);
+    expect(labels.filter((l) => l.startsWith('review:test:')).length).toBe(3);
+    expect(calls.find((c) => c.label === 'review:security:slice s2:r1')!.opts.agentType).toBe('essentials:security-reviewer');
+  });
+
+  test('every reviewer of a round gets the same prompt: what is special about one is in its agent', async () => {
+    const { calls } = await run(ARGS({ reviewers: [...REVIEWERS, { name: 'mine', agent: 'my-plugin:mine' }] }), ok);
+    const prompts = calls.filter((c) => /^review:.*:slice s1:r1$/.test(c.label)).map((c) => c.prompt);
+    expect(prompts.length).toBe(3);
+    expect(new Set(prompts).size).toBe(1);
   });
 
   test('facts and decisions reach later prompts at their end, and the result', async () => {
@@ -484,7 +496,7 @@ describe('what a ruling can ask for besides a fix', () => {
   });
 
   test('a full review after a fix asks every reviewer about the whole slice again', async () => {
-    const args = ARGS({ slices: [SLICE('s1', { risk: true })], rulings: { [K]: blocks('senior:x') }, rounds: { [K]: { full: true } } });
+    const args = ARGS({ reviewers: [...REVIEWERS, { name: 'security', agent: 'x', slices: ['s1'] }], rulings: { [K]: blocks('senior:x') }, rounds: { [K]: { full: true } } });
     const { calls, labels } = await run(args, again);
     expect(labels.filter((l) => l.endsWith('slice s1:r2'))).toEqual(['senior', 'test', 'security'].map((k) => `review:${k}:slice s1:r2`));
     expect(promptOf(calls, 'review:test:slice s1:r2')).toMatch(/base0\.\.sha\d/);
@@ -495,8 +507,8 @@ describe('what a ruling can ask for besides a fix', () => {
 });
 
 describe('a reviewer of your own', () => {
-  test('runs under its name with its agent, beside the built-in ones', async () => {
-    const { calls } = await run(ARGS({ reviewers: ['test', { name: 'a11y', agent: 'my-plugin:a11y-reviewer' }] }), ok);
+  test('runs under its name with its agent, beside the others', async () => {
+    const { calls } = await run(ARGS({ reviewers: [REVIEWERS[1], { name: 'a11y', agent: 'my-plugin:a11y-reviewer' }] }), ok);
     expect(calls.find((c) => c.label === 'review:a11y:slice s1:r1')!.opts.agentType).toBe('my-plugin:a11y-reviewer');
   });
 });
@@ -504,7 +516,9 @@ describe('a reviewer of your own', () => {
 describe('invalid args', () => {
   const cases: Array<[string, Record<string, any>, string]> = [
     ['no reviewers', { reviewers: [] }, 'reviewer'],
-    ['an unknown reviewer', { reviewers: ['bob'] }, 'reviewers must'],
+    ['a reviewer that is only a name', { reviewers: ['senior'] }, 'reviewers must'],
+    ['a reviewer for a slice that does not exist', { reviewers: [...REVIEWERS, { name: 'x', agent: 'x', slices: ['s9'] }] }, 's9'],
+    ['a slice that nobody reviews', { reviewers: [{ name: 'x', agent: 'x', slices: [] }] }, 's1 has no reviewer'],
     ['no slices', { slices: undefined }, 'slices'],
     ['no expectations', { slices: [SLICE('s1', { expectations: undefined })] }, 's1 needs expectations'],
     ['empty expectations', { slices: [SLICE('s1', { expectations: [] })] }, 's1 needs expectations'],
@@ -514,8 +528,7 @@ describe('invalid args', () => {
     ['a ruling without an id', { rulings: { 'slice s1:r1': { x: { blocks: true } } } }, 'rulings'],
     ['a ruling without a decision', { rulings: { 'slice s1:r1': { x: { ruling: 'M1-R1' } } } }, 'rulings'],
     ['a reviewer without an agent', { reviewers: [{ name: 'a11y' }] }, 'reviewers must'],
-    ['a reviewer named like a built-in one', { reviewers: ['test', { name: 'test', agent: 'x' }] }, 'used twice'],
-    ['a reviewer named security', { reviewers: [{ name: 'security', agent: 'x' }] }, 'used twice'],
+    ['two reviewers of one name', { reviewers: [...REVIEWERS, { name: 'test', agent: 'x' }] }, 'used twice'],
   ];
   for (const [name, over, problem] of cases) {
     test(`${name} is refused before anything runs`, async () => {

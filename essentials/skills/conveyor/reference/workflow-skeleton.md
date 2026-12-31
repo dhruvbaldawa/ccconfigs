@@ -10,10 +10,10 @@ The script is `../workflow.js`. SKILL.md says how to copy, launch and resume it.
 |---|---|
 | `title` | The run's name in /workflows, `<milestone> · <a few words>`. Used once, when the copy is made. |
 | `baseSha` | The commit the milestone starts from. |
-| `slices` | `[{ id, title?, planExcerpt, commits: [{ files, message }], expectations: [{ id, text }], draft?, risk? }]`, in order. Each needs at least one expectation, and expectation ids are unique in the milestone. `draft: false` skips the draft and its design review. `risk: true` adds security-audit to its review. `title` names the slice's phase group, which is part of every agent call, so never change it before a resume. An id names a file, so it has only letters, digits, dots, dashes and underscores. |
+| `slices` | `[{ id, title?, planExcerpt, commits: [{ files, message }], expectations: [{ id, text }], draft? }]`, in order. Each needs at least one expectation, and expectation ids are unique in the milestone. `draft: false` skips the draft and its design review. `title` names the slice's phase group, which is part of every agent call, so never change it before a resume. An id names a file, so it has only letters, digits, dots, dashes and underscores. |
 | `checkCommand` | The commit tier, the repo CLAUDE.md `Check:` line. The pre-commit hook runs it; the script never does. |
 | `runCheck` | Optional. The run tier, the `Run check:` line. Runs as `rtk proxy sh -c '<runCheck>'`, so a compound command runs whole. |
-| `reviewers` | At least one of `'senior'`, `'test'`, or a reviewer of your own as `{ name, agent }`: a one-word name and the agent type to run. It gets the same prompt, and returns findings in the same form. |
+| `reviewers` | `[{ name, agent, slices? }]`: a one-word name, the agent type to run, and the ids of the slices it reviews. Without `slices` it reviews every slice, and every slice needs a reviewer. All of them do the milestone review. Every reviewer gets the same prompt and returns findings in the same form; what is special about one is in its agent. For example `{ name: 'senior', agent: 'essentials:senior-engineer-reviewer' }`, `{ name: 'test', agent: 'essentials:test-reviewer' }`, `{ name: 'security', agent: 'essentials:security-reviewer', slices: ['s2'] }`. |
 | `standards` | Optional, short orchestrator-specific notes. The agent definitions hold the standards. |
 
 From `rulings.md`, a run gets:
@@ -28,7 +28,7 @@ Per slice:
 1. **Draft** (`draft:<id>:d1`): `essentials:implementer` leaves a draft uncommitted.
 2. **Design** (`design:<id>:d1`): `essentials:architect` approves it, or gives a direction for a second and last draft.
 3. **Implement** (`implement:<id>`): the builder finishes and commits it, with proof for each expectation id. Ids without proof go back once (`prove:<id>`).
-4. **Simplify** (`simplify:slice <id>`): a default subagent runs the simplify skill and commits its edits.
+4. **Simplify** (`simplify:slice <id>`): `essentials:simplifier` runs the simplify skill and commits its edits.
 5. **Review** (`review:<reviewer>:slice <id>:r1`): all reviewers, in parallel, on the whole slice. Finding ids come back as `<reviewer>:<id>`.
 6. **Rulings**: with findings, the run returns `needs-rulings`. Without, it goes on.
 7. **Fix and confirm** (`fix:slice <id>:r1`, then `review:…:r2`): `essentials:fixer` gets what blocks. The reviewers whose findings blocked then judge the fix commits only, with every earlier finding and ruling in view. What they report needs rulings again. There are at most two fixes, and the second is told to replace the approach. A ruling can change this for a round:

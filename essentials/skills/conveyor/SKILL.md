@@ -30,11 +30,11 @@ Not sure which it is → it is the user's. If running something can settle a que
    - the direction it is a step towards;
    - the slices, 1–3 commits each, every commit naming its files and a message that describes the change only (no slice ids or other process markers);
    - the **expectations** of each slice, with ids such as `M6-E4`. Each is something a person or a program can observe, and a check could show it false. Ask of every slice: what does it do when something fails, at its limits, and when someone without access tries?
-   - which slices are a `risk` (access, secrets, money or data), and which are too small or mechanical to need a draft;
+   - which slices touch access, secrets, money or data and so need the security reviewer, and which are too small or mechanical to need a draft;
    - the two-way doors you already decided, as rulings.
 3. **Ask the user everything in one go**, before launch: every one-way door you can foresee, with your recommendation, plus
    - **Execution** (/conveyor · manual);
-   - **Reviewers**, multi-select (senior-engineer-reviewer · test-reviewer · an agent of the user's own that reviews); refuse none;
+   - **Reviewers**, multi-select (senior-engineer-reviewer · test-reviewer · security-reviewer, for the slices that need it · any other agent that reviews); refuse none;
    - **Push** (after each slice · at milestone end).
    - Manual: stop here and execute in this session with the same steps.
 4. **Check tiers**, from the repo CLAUDE.md:
@@ -45,7 +45,7 @@ Not sure which it is → it is the user's. If running something can settle a que
    - The commit tier passes on the base SHA.
    - A pre-commit hook runs the `Check:` command: `test -x "$(git rev-parse --git-path hooks/pre-commit)"` and read it. If not, stop and offer to install one.
    - Every command the slices need is allowed in `.claude/settings.json`. Otherwise list the missing ones and ask the user once. A permission prompt nobody sees stalls the run for hours.
-   - The skills that default subagents invoke by name are installed: simplify, and security-audit when a slice is a risk.
+   - The skills that agents invoke by name are installed: simplify, and security-audit when the security reviewer takes part.
    - You and the agents can write to the main checkout's `.conveyor/` without a permission prompt, also from another worktree.
    - Push access works: `git push --dry-run` to the integration target.
    - Record the integration target: branch, push destination, PR or direct.

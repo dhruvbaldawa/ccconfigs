@@ -24,7 +24,7 @@ const slice = (id: string) => ({
   commits: [{ files: [`${id}.ts`], message: `feat: ${id}` }],
   expectations: [{ id: `${id}-E1`, text: `${id} works.` }],
 });
-const SETTINGS = { title: "M6 · it's $& here", baseSha: 'base0', checkCommand: 'make check', reviewers: ['senior', 'test'], slices: [slice('s1'), slice('s2')] };
+const SETTINGS = { title: "M6 · it's $& here", baseSha: 'base0', checkCommand: 'make check', reviewers: [{ name: 'senior', agent: 'a:senior' }, { name: 'test', agent: 'a:test' }], slices: [slice('s1'), slice('s2')] };
 
 function workspace(settings: Record<string, any> = SETTINGS, rulings = '') {
   const ws = tempDir();
