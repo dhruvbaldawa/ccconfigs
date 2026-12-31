@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "command -v bun >/dev/null || exit 0; bun \"$CLAUDE_PLUGIN_ROOT/skills/conveyor/scripts/ledger.ts\" hook",
+            "command": "command -v bun >/dev/null || exit 0; bun \"$CLAUDE_PLUGIN_ROOT/skills/conveyor/scripts/open-items.ts\" hook",
             "timeout": 20
           }
         ]

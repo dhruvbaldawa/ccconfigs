@@ -1,5 +1,5 @@
-// ABOUTME: Runs the plugin's real hook and the ledger script for several sessions in several worktrees of one repository.
-// ABOUTME: Covers whose ledger a session gets, which runs are its own, and that nothing is printed where there is nothing.
+// ABOUTME: Runs the plugin's real hook and the open-items script for several sessions in several worktrees of one repository.
+// ABOUTME: Covers whose open items a session gets, which runs are its own, and that nothing is printed where there is nothing.
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'fs';
@@ -16,14 +16,14 @@ const sh = (command: string[], cwd: string, env: Record<string, string> = {}) =>
   if (r.exitCode) throw new Error(r.stderr.toString() || `exit ${r.exitCode}`);
   return r.stdout.toString() + r.stderr.toString();
 };
-const show = (session: string, cwd: string) => sh(['bun', join(PLUGIN, 'skills/conveyor/scripts/ledger.ts')], cwd, { CLAUDE_CODE_SESSION_ID: session });
+const show = (session: string, cwd: string) => sh(['bun', join(PLUGIN, 'skills/conveyor/scripts/open-items.ts')], cwd, { CLAUDE_CODE_SESSION_ID: session });
 const [entry] = JSON.parse(readFileSync(join(PLUGIN, 'hooks/hooks.json'), 'utf8')).hooks.SessionStart;
 const hook = (session: string, project: string, cwd = project) =>
   sh(['sh', '-c', entry.hooks[0].command], cwd, { CLAUDE_CODE_SESSION_ID: session, CLAUDE_PROJECT_DIR: project, CLAUDE_PLUGIN_ROOT: PLUGIN });
 
-const ledger = (session: string, text: string) => {
-  mkdirSync(join(main, '.conveyor/ledgers'), { recursive: true });
-  writeFileSync(join(main, '.conveyor/ledgers', `${session}.md`), text);
+const write = (session: string, text: string) => {
+  mkdirSync(join(main, '.conveyor/open-items'), { recursive: true });
+  writeFileSync(join(main, '.conveyor/open-items', `${session}.md`), text);
 };
 const run = (name: string, session: string, minutesAgo = 0) => {
   const ws = join(main, '.conveyor', name);
@@ -39,7 +39,7 @@ const run = (name: string, session: string, minutesAgo = 0) => {
 };
 
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'ledger test-')));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'open items test-')));
   main = join(dir, 'main');
   tree = join(dir, 'tree');
   sh(['git', 'init', '-q', main], dir);
@@ -52,24 +52,24 @@ test('the hook runs after a compaction and a resume, and prints nothing where th
   expect(entry.matcher.split('|').sort()).toEqual(['compact', 'resume']);
   expect(hook(A, main)).toBe('');
   expect(hook(A, dir)).toBe(''); // not a repository
-  ledger(B, '- F1 · of the other\n');
+  write(B, '- F1 · of the other\n');
   run('m2', B);
   expect(hook(A, main)).toBe('');
 });
 
-test('two sessions, in the main checkout and in a worktree, each get their own ledger', () => {
-  ledger(A, '- F1 · of A\n');
-  ledger(B, '- F1 · of B\n');
+test('two sessions, in the main checkout and in a worktree, each get their own open items', () => {
+  write(A, '- F1 · of A\n');
+  write(B, '- F1 · of B\n');
   const a = hook(A, main), b = hook(B, tree);
   expect(a).toContain('- F1 · of A');
   expect(a).not.toContain('- F1 · of B');
   expect(b).toContain('- F1 · of B');
   expect(b).not.toContain('- F1 · of A');
-  expect(b).toContain(join(main, '.conveyor/ledgers', `${B}.md`));
+  expect(b).toContain(join(main, '.conveyor/open-items', `${B}.md`));
 });
 
-test('a session that moved into a repository after it started still gets its ledger', () => {
-  ledger(A, '- F1 · of A\n');
+test('a session that moved into a repository after it started still gets its open items', () => {
+  write(A, '- F1 · of A\n');
   expect(hook(A, dir, tree)).toContain('- F1 · of A');
 });
 
@@ -79,43 +79,43 @@ test('its runs come from their own files, with when they last did something', ()
   expect(out).toContain(`- m1 title: 0 of 2 slices done, implement:s1 started and not finished, last activity 90 min ago · ${join(main, '.conveyor/m1')}`);
 });
 
-test('asked directly, it names the ledger to write and what other sessions have open', () => {
-  ledger(B, '- F1 · of B\n');
+test('asked directly, it names the file to write and what other sessions have open', () => {
+  write(B, '- F1 · of B\n');
   run('m2', B);
   const out = show(A, tree);
-  expect(out).toContain(`Your ledger is ${join(main, '.conveyor/ledgers', `${A}.md`)}. It doesn't exist yet.`);
-  expect(out).toContain(join(main, '.conveyor/ledgers', `${B}.md`));
+  expect(out).toContain(`Your open items are in ${join(main, '.conveyor/open-items', `${A}.md`)}. It doesn't exist yet.`);
+  expect(out).toContain(join(main, '.conveyor/open-items', `${B}.md`));
   expect(out).toContain('m2 title');
   expect(out).toContain(`session ${B}`);
   expect(out).not.toContain('- F1 · of B');
 });
 
 test('a run whose files are broken does not hide the rest', () => {
-  ledger(A, '- F1 · of A\n');
+  write(A, '- F1 · of A\n');
   run('m1', A);
   writeFileSync(join(main, '.conveyor/m1/settings.json'), '{');
   expect(hook(A, main)).toContain('- F1 · of A');
   expect(hook(A, main)).toContain(`can't be read · ${join(main, '.conveyor/m1')}`);
 });
 
-test('however long the ledger is, a session gets a bounded part of it and is told to clean up', () => {
-  ledger(A, Array.from({ length: 500 }, (_, i) => `- F${i + 1} · ${'long '.repeat(200)}\n  and more`).join('\n'));
+test('however long the list is, a session gets a bounded part of it and is told to clean up', () => {
+  write(A, Array.from({ length: 500 }, (_, i) => `- F${i + 1} · ${'long '.repeat(200)}\n  and more`).join('\n'));
   const out = hook(A, main);
   expect(out.length).toBeLessThan(10_000); // Claude Code cuts a hook's output there
   expect(out).toContain('- F500 · ');
   expect(out).not.toContain('- F1 · ');
   expect(out).toContain('500 open items');
   expect(out).toContain('Clean it up');
-  ledger(A, '- F1 · short,\n  on two lines\n');
+  write(A, '- F1 · short,\n  on two lines\n');
   expect(hook(A, main)).toContain('- F1 · short, on two lines');
   expect(hook(A, main)).not.toContain('Clean it up');
 });
 
-test('a ledger with nothing open is as good as none', () => {
-  ledger(A, '# Open items\n');
-  ledger(B, '');
+test('a file with nothing open is as good as none', () => {
+  write(A, '# Open items\n');
+  write(B, '');
   expect(hook(A, main)).toBe('');
   expect(show(A, main)).not.toContain(B);
-  ledger(A, '- F1 · of A\n');
+  write(A, '- F1 · of A\n');
   expect(show(A, main)).not.toContain('Of other sessions');
 });

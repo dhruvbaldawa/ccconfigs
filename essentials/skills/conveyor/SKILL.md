@@ -24,7 +24,7 @@ Not sure which it is → it is the user's. If running something can settle a que
 
 ## Seed
 
-1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, the `essentials:principles` skill, and `.conveyor/causes.md` if it exists. Run `bun <skill-dir>/scripts/ledger.ts`: it shows your open items, and what other sessions have open or running here. A cause listed there that this milestone could repeat becomes an expectation.
+1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, the `essentials:principles` skill, and `.conveyor/causes.md` if it exists. Run `bun <skill-dir>/scripts/open-items.ts`: it shows your open items, and what other sessions have open or running here. A cause listed there that this milestone could repeat becomes an expectation.
 2. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
    - what will be true for the people who use it, and what is out of scope;
    - the direction it is a step towards;
@@ -71,11 +71,11 @@ What happened in the run is in its `journal.jsonl`. Don't keep a log of it: ask 
 - `status <workspace> [<transcript dir>]` says what is true now: the slices and their heads, the last step, and the findings and questions that wait for you, with the lines to rule on them. Give the transcript dir once, right after the launch; it is remembered with the run's id.
 - `report <workspace> [<transcript dir>]` writes the facts of the final report to `report-draft.md`.
 
-## The ledger
+## Open items
 
-A long session is compacted many times, and a summary loses things. The ledger holds what you still owe that no run's files hold. After a compaction or a resume a hook shows you your ledger and your runs. Trust them over the summary, then run `status` for a run that is going on, and read its `rulings.md`.
+A long session is compacted many times, and a summary loses things. Your open items are what you still owe that no run's files hold. After a compaction or a resume a hook shows you them and your runs. Trust them over the summary, then run `status` for a run that is going on, and read its `rulings.md`.
 
-`bun <skill-dir>/scripts/ledger.ts` prints its path, `<main checkout>/.conveyor/ledgers/<your session id>.md`, from any worktree. It is a list of open items, one line each:
+`bun <skill-dir>/scripts/open-items.ts` prints its path, `<main checkout>/.conveyor/open-items/<your session id>.md`, from any worktree. One line each:
 
 ```text
 - F12 · waits for: the user · Which of the two names do we keep?
@@ -83,11 +83,11 @@ A long session is compacted many times, and a summary loses things. The ledger h
 - F14 · waits for: PR 51 · Put in DESIGN.md: every release goes out on a Tuesday, since support is staffed then.
 ```
 
-- **Open items only.** Write down what is promised, postponed or asked for and not done, when it comes up: a compaction gives no warning. Delete the line when it is done. Only the user drops one that isn't.
+- **Only what is open.** Write down what is promised, postponed or asked for and not done, when it comes up: a compaction gives no warning. Delete the line when it is done. Only the user drops one that isn't.
 - **A decision is an item only until it is written where it belongs**: a ruling for the current milestone, the project's own documents for the rest. There other sessions find it too.
 - **Don't note which run is active.** The script reads that from the runs' files, with the last activity. A run that is not finished and has been silent for long has probably stopped: `status` it, don't assume.
-- **One session, one ledger.** Never write to another session's. To take over from a session, first have the user confirm that it has ended. Then move its lines to yours, and give `status` your own transcript dir once you resume its run. `/clear` and a fork give you a new session id, so the same goes for them.
-- At Finish, the clean-up list becomes one line that points to the report. The hook shows only the newest items of a long ledger, and tells you to clean it up.
+- **One session, one file.** Never write to another session's. To take over from a session, first have the user confirm that it has ended. Then move its lines to yours, and give `status` your own transcript dir once you resume its run. `/clear` and a fork give you a new session id, so the same goes for them.
+- At Finish, the clean-up list becomes one line that points to the report. The hook shows only the newest items of a long list, and tells you to clean it up.
 
 ## Launch
 
@@ -197,7 +197,7 @@ Write a ruling, usually one that `Answers` the call that should hear it, then `p
 1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id>`. That file is kept across milestones and shared by all sessions: append a line with `>>`, and edit it only to delete. Delete a cause when its check is merged, or when three milestones went by without it. For a cause seen twice, use the first that fits: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
    - Prove the check: put the original mistake back and see it caught.
    - Propose it to the user as its own change, outside the milestone's commits.
-2. **Move lasting rulings** and the decisions in your ledger to the project's `DESIGN.md`, as a proposed change, and delete what is done from your ledger.
+2. **Move lasting rulings** and the decisions among your open items to the project's `DESIGN.md`, as a proposed change, and delete the items that are done.
 3. **Report**, outcome first, in complete sentences. `conveyor.ts report` drafts everything below except CI status and what was not verified:
    - slices with their commit SHAs, and each expectation with its proof;
    - your rulings, listed apart from the user's;

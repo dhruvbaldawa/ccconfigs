@@ -1,7 +1,7 @@
 // ABOUTME: Shows a session its open items and its conveyor runs, from whichever worktree of the repository it is in.
-// ABOUTME: One ledger per session, so nobody else writes to it. Which run is whose, and how far, is read from the run's own files.
-// usage: bun ledger.ts          where your ledger is, what is in it, and what other sessions have here
-//        bun ledger.ts hook     only what is yours; prints nothing if that is nothing
+// ABOUTME: One file per session, so nobody else writes to it. Which run is whose, and how far, is read from the run's own files.
+// usage: bun open-items.ts          where your open items are, what they are, and what other sessions have here
+//        bun open-items.ts hook     only what is yours; prints nothing if that is nothing
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
@@ -58,13 +58,13 @@ function runsIn(root: string): { session: string; line: string }[] {
 }
 
 function show(root: string, session: string, onlyMine: boolean): string {
-  const dir = join(root, '.conveyor/ledgers');
+  const dir = join(root, '.conveyor/open-items');
   const mine = join(dir, `${session}.md`);
   const items = itemsOf(mine);
   const runs = runsIn(root);
   const myRuns = runs.filter((r) => r.session === session);
   if (onlyMine && !items.length && !myRuns.length) return '';
-  const out = [`Your ledger is ${mine}. ${existsSync(mine) ? 'It is newer than any summary of the conversation.' : "It doesn't exist yet."}`];
+  const out = [`Your open items are in ${mine}. ${existsSync(mine) ? 'That file is newer than any summary of the conversation.' : "It doesn't exist yet."}`];
   if (items.length) {
     const all = items.length <= MOST && items.every((x) => x.length <= LONGEST);
     out.push('', `${items.length} open items${all ? '' : `, too many or too long to show whole; here are the newest ${Math.min(MOST, items.length)}. Clean it up first: read the file, delete what is done, shorten the rest to a line each`}:`);
