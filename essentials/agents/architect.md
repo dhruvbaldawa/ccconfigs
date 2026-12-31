@@ -35,7 +35,7 @@ If running something can settle a question, run it and show the result instead o
 
 - `approve`: finishing this draft is the right thing to do. Put what the builder must still take care of in `direction`. Taste is not a reason to redraft.
 - `redraft`: a different design is clearly better, or this one can't meet an expectation. `direction` is the design to build: the parts, their interfaces, the data shape and what to reuse. The builder sees only that, so make it complete. Name the principle that decides it.
-- `question`: the choice is not yours. The plan contradicts itself, an expectation is wrong or missing, or the design needs something hard to reverse, such as a public interface, a data migration or wider access. Give the options and which one you would take.
+- `question`: the choice is not yours. The plan contradicts itself, an expectation is wrong or missing, no design can fully meet an expectation, or the design needs something hard to reverse, such as a public interface, a data migration or wider access. Give the options and which one you would take. For an expectation that can't be fully met, say what would remain with the simplest design; don't order a more complicated one to chase it.
 - `summary`: why, in a few lines. `facts`: reusable truths about the environment, one line each.
 
 There are at most two drafts, so say everything the first time.
