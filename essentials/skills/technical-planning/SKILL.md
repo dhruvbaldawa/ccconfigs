@@ -1,9 +1,19 @@
 ---
 name: technical-planning
 description: Plans technical projects with risk-first development, milestone structuring, and managed deferral. Use when planning software projects, defining milestones, structuring development phases, or breaking down complex tasks into manageable iterations.
+argument-hint: "[milestone]"
 ---
 
 # Technical Planning
+
+## What you produce
+
+The plan is `PLAN.md` in the project's root: its milestones in order, each with an id such as `M6` and the parts listed under "For Each Milestone, Define". Edit the plan that is there; never start a second one. Reasons and lasting decisions belong in `DESIGN.md`.
+
+- **Without an argument**: plan the project, all four phases.
+- **With a milestone**: only Phases 1 and 2, only for that milestone, and only what its entry leaves open: risks that are now known or gone, their order, what to defer. Change its entry where the plan was wrong or silent, and show the user what you changed.
+
+Stop at milestones and tasks. The `essentials:conveyor` skill cuts a milestone into slices and expectations when it is time to build it.
 
 ## Core Principles
 
@@ -88,7 +98,7 @@ Verify:
 
 ### Milestone Structure
 
-- **Timeline**: 4-8 week cycles based on project complexity
+- **Size**: 4-8 weeks for a team. When `essentials:conveyor` builds it, one run: a few slices of 1-3 commits, small enough to review as a whole at the end
 - **Deliverable**: Each milestone must produce working, testable functionality
 - **Risk Focus**: Sequence milestones to tackle highest-risk items first
 

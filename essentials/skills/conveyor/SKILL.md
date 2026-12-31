@@ -6,7 +6,7 @@ argument-hint: <milestone>
 
 # Conveyor
 
-Execute milestone $ARGUMENTS of the plan (PLAN.md, which the `essentials:technical-planning` skill writes) slice by slice. Find design faults before building, review once in full, fix causes, and test the final result once. This skill explicitly authorizes the Workflow tool.
+Execute milestone $ARGUMENTS of the plan (PLAN.md) slice by slice. Find design faults before building, review once in full, fix causes, and test the final result once. This skill explicitly authorizes the Workflow tool.
 
 Names: plan → milestone (one /conveyor run, one `.conveyor/<milestone>/` folder) → slice (one review unit, 1–3 commits) → commit.
 
@@ -24,24 +24,25 @@ Not sure which it is → it is the user's.
 
 ## Seed
 
-1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, and `.conveyor/causes.md` if it exists. Invoke the `essentials:principles` skill unless its text is already in your context. Run `bun <skill-dir>/scripts/open-items.ts`: it shows your open items, and what other sessions have open or running here. A cause listed there that this milestone could repeat becomes an expectation.
-2. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
+1. **Plan the milestone**: before you write anything, invoke the `essentials:technical-planning` skill with the milestone as its argument. It settles the goal, the risks and their order, and what is deferred. Keep its questions for step 4, where the user gets them together. When PLAN.md or the milestone in it is missing, it writes that first, and the user agrees to it before you go on.
+2. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, and `.conveyor/causes.md` if it exists. Invoke the `essentials:principles` skill unless its text is already in your context. Run `bun <skill-dir>/scripts/open-items.ts`: it shows your open items, and what other sessions have open or running here. A cause listed there that this milestone could repeat becomes an expectation.
+3. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
    - what will be true for the people who use it, and what is out of scope;
    - the direction it is a step towards;
-   - the slices, 1–3 commits each, every commit naming its files and a message that describes the change only (no slice ids or other process markers);
+   - the slices, the riskiest first where dependencies allow, 1–3 commits each, every commit naming its files and a message that describes the change only (no slice ids or other process markers);
    - the **expectations** of each slice, with ids such as `M6-E4`. Each is something a person or a program can observe, and a check could show it false. Ask of every slice: what does it do when something fails, at its limits, and when someone without access tries?
    - which slices touch access, secrets, money or data and so need the security reviewer, and which are too small or mechanical to need a draft;
    - the two-way doors you already decided, as rulings.
-3. **Ask the user everything in one go**, before launch: every one-way door you can foresee, with your recommendation, plus
+4. **Ask the user everything in one go**, before launch: every one-way door you can foresee, with your recommendation, plus
    - **Execution** (/conveyor · manual);
    - **Reviewers**, multi-select (senior-engineer-reviewer · test-reviewer · security-reviewer, for the slices that need it · any other agent that reviews); refuse none;
    - **Push** (after each slice · at milestone end).
    - Manual: stop here and execute in this session with the same steps.
-4. **Check tiers**, from the repo CLAUDE.md:
+5. **Check tiers**, from the repo CLAUDE.md:
    - `Check: <command>`, the commit tier, run by the pre-commit hook on every commit. Missing → ask the user for the command and offer to add the line. It should be quick: types, lint, format.
    - `Run check: <command>`, optional, the run tier with the full test suite. It runs once, last, on the final head.
    - CI runs after push.
-5. **Pre-flight**:
+6. **Pre-flight**:
    - The commit tier passes on the base SHA.
    - A pre-commit hook runs the `Check:` command: `test -x "$(git rev-parse --git-path hooks/pre-commit)"` and read it. If not, stop and offer to install one.
    - Every command the slices need is allowed in `.claude/settings.json`. Otherwise list the missing ones and ask the user once. A permission prompt nobody sees stalls the run for hours.
@@ -49,10 +50,10 @@ Not sure which it is → it is the user's.
    - You and the agents can write to the main checkout's `.conveyor/` without a permission prompt, also from another worktree.
    - Push access works: `git push --dry-run` to the integration target.
    - Record the integration target: branch, push destination, PR or direct.
-6. **Workspace**: `.conveyor/<milestone>/` in the main checkout, the first line of `git worktree list`, also when you work in another worktree. So every worktree sees the same one, and it outlives them. `.conveyor/` is in `.git/info/exclude`. One session owns a workspace. You write four files, and `scripts/conveyor.ts` makes the rest (see Files):
+7. **Workspace**: `.conveyor/<milestone>/` in the main checkout, the first line of `git worktree list`, also when you work in another worktree. So every worktree sees the same one, and it outlives them. `.conveyor/` is in `.git/info/exclude`. One session owns a workspace. You write four files, and `scripts/conveyor.ts` makes the rest (see Files):
    - `plan.md`, `context.md` and `rulings.md`;
    - `settings.json`; `reference/workflow-skeleton.md` defines every field. A slice's `planExcerpt` says what it is for and its known limits.
-7. **Go**: show `plan.md` and wait for the user's go. Nothing launches while an open question blocks a slice.
+8. **Go**: show `plan.md` and wait for the user's go. Nothing launches while an open question blocks a slice.
 
 ## Files
 
