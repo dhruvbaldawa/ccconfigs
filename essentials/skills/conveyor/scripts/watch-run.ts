@@ -242,10 +242,14 @@ export function readRun(dir: string, nowMs: number, t: Thresholds, sliceIds: str
   } catch {
     files = [];
   }
+  // A step that ran again leaves its first agent without an answer for ever: only the last one of a label can stall.
+  const latest = new Map([...journal.started.values()].map((s) => [s.label, s.agentId]));
   for (const f of files) {
     const m = /^agent-(.+)\.jsonl$/.exec(f);
     if (!m) continue;
     const agentId = m[1];
+    const label = journalLabels.get(agentId);
+    if (label && latest.get(label) !== agentId) continue;
     agents.set(agentId, scanTranscript(parseLines(readText(join(dir, f))), nowMs, t));
   }
   const ids = new Set<string>([...agents.keys(), ...journalLabels.keys()]);
@@ -261,12 +265,13 @@ export function readRun(dir: string, nowMs: number, t: Thresholds, sliceIds: str
   return { journal, slices, agents, labels };
 }
 
-function parseArgs(argv: string[]): { dir: string; t: Thresholds; pollMs: number; statePath: string; quiet: string[]; sliceIds: string[] } {
+function parseArgs(argv: string[]): { dir: string; t: Thresholds; pollMs: number; statePath: string; quiet: string[]; sliceIds: string[]; branches: Record<string, string> } {
   const opts: Record<string, number> = { 'stall-min': 10, 'long-turns': 150, 'long-ctx': 250000, 'poll-ms': 5000 };
   let dir = '';
   let statePath = '';
   let all = false;
   let sliceIds: string[] = [];
+  let branches: Record<string, string> = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--')) {
@@ -276,7 +281,9 @@ function parseArgs(argv: string[]): { dir: string; t: Thresholds; pollMs: number
         continue;
       }
       if (name === 'slices') {
-        sliceIds = JSON.parse(readFileSync(argv[++i] ?? '', 'utf8')).slices.map((s: any) => s.id);
+        const { slices } = JSON.parse(readFileSync(argv[++i] ?? '', 'utf8'));
+        sliceIds = slices.map((s: any) => s.id);
+        branches = Object.fromEntries(slices.filter((s: any) => s.branch).map((s: any) => [s.id, s.branch]));
         continue;
       }
       if (name === 'state') {
@@ -307,8 +314,9 @@ function parseArgs(argv: string[]): { dir: string; t: Thresholds; pollMs: number
     pollMs: opts['poll-ms'],
     statePath: statePath || join(dir, STATE_FILE),
     // The orchestrator wakes for every line, so what it does nothing about stays unsaid.
-    quiet: all ? [] : ['started ', 'finished '],
+    quiet: all ? [] : ['started ', 'finished ', 'long '],
     sliceIds,
+    branches,
   };
 }
 
@@ -328,7 +336,7 @@ export function saveEmitted(statePath: string, emitted: Emitted): void {
 }
 
 async function main(): Promise<void> {
-  const { dir, t, pollMs, statePath, quiet, sliceIds } = parseArgs(process.argv.slice(2));
+  const { dir, t, pollMs, statePath, quiet, sliceIds, branches } = parseArgs(process.argv.slice(2));
   const emitted = deserializeEmitted(readText(statePath));
   let saidWaiting = false;
   for (;;) {
@@ -337,7 +345,7 @@ async function main(): Promise<void> {
       saidWaiting = true;
     } else {
       const lines = diffEvents(emitted, readRun(dir, Date.now(), t, sliceIds), t);
-      for (const line of lines) if (!quiet.some((q) => line.startsWith(q))) console.log(line);
+      for (const line of lines) if (!quiet.some((q) => line.startsWith(q))) console.log([line, line.startsWith('slice-done ') && branches[line.split(' ')[1]]].filter(Boolean).join(' '));
       if (lines.length) saveEmitted(statePath, emitted);
     }
     await Bun.sleep(pollMs);

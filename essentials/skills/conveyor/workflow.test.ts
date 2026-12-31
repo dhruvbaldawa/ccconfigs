@@ -72,6 +72,7 @@ const SLICE = (id: string, over: Record<string, any> = {}) => ({
 });
 const ARGS = (over: Record<string, any> = {}) => ({
   workspace: '/repo/.conveyor/m1',
+  repo: '/repo',
   baseSha: 'base0',
   slices: [SLICE('s1')],
   checkCommand: 'make check',
@@ -89,15 +90,15 @@ const committed = (extra: Record<string, any> = {}) => ({
 });
 const proofOf = (...ids: string[]) => ids.map((id) => ({ id, how: 'broke the code', output: `red ${id}` }));
 const implemented = (c: Call) => committed({ proof: proofOf(`${c.label.split(':')[1]}-E1`) });
-const clean = { findings: [] };
+const clean = { findings: [], resolved: ['x', 'y', 'z', 'a', 'b'] }; // in a first review nobody looks at resolved
 const found = (...ids: string[]) => ({
   findings: ids.map((id) => ({ id, summary: `problem ${id}`, file: `${id}.ts`, severity: 'high', evidence: `saw ${id}` })),
 });
 const once = (first: any, later: any = clean): Responder => (_c, n) => (n === 0 ? first : later);
 const blocks = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, { blocks: true, ruling: 'M1-R1' }]));
 const waits = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, { blocks: false, ruling: 'M1-R2' }]));
-const question = { status: 'question', questions: ['which?'], summary: 'unsure', facts: ['F-Q'] };
-const blocked = { status: 'blocked', summary: 'stuck', hookLog: 'red', facts: ['F-B'] };
+const question = { status: 'question', questions: ['which?'], summary: 'unsure' };
+const blocked = { status: 'blocked', summary: 'stuck', hookLog: 'red' };
 
 const ok: Record<string, Responder> = {
   'draft:': () => ({ status: 'drafted', summary: 'drafted' }),
@@ -181,15 +182,41 @@ describe('the flow', () => {
     expect(new Set(prompts).size).toBe(1);
   });
 
-  test('facts and decisions reach later prompts at their end, and the result', async () => {
-    const { calls, result } = await run(ARGS(), {
+  test('facts and decisions reach later prompts of the slice at their end', async () => {
+    const { calls } = await run(ARGS(), {
       ...ok,
       'design:': () => ({ status: 'approve', summary: 's', facts: ['F1'] }),
       'implement:': (c) => ({ ...implemented(c), decisions: ['D1'] }),
     });
     expect(promptOf(calls, 'draft:s1:d1')).not.toContain('F1');
     expect(promptOf(calls, 'review:test:slice s1:r1').trimEnd().endsWith('- fact: F1\n- decision: D1')).toBe(true);
-    expect(result).toMatchObject({ facts: ['F1'], decisions: ['D1'] });
+  });
+
+  test('the next slice gets the decisions and what the builder learned, not the rest', async () => {
+    const { calls, result } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2')] }), {
+      ...ok,
+      'design:': () => ({ status: 'approve', summary: 's', facts: ['F-ARCHITECT'], decisions: ['D-ARCHITECT'] }),
+      'implement:': (c) => ({ ...implemented(c), facts: ['F-BUILDER'] }),
+      'review:senior:slice': () => ({ findings: [], facts: ['F-REVIEWER'] }),
+    });
+    for (const label of ['draft:s2:d1', 'review:senior:milestone:r1']) {
+      const p = promptOf(calls, label);
+      for (const kept of ['F-BUILDER', 'D-ARCHITECT']) expect([label, p.includes(kept)]).toEqual([label, true]);
+      for (const left of label.startsWith('draft') ? ['F-ARCHITECT', 'F-REVIEWER'] : ['F-REVIEWER']) expect([label, left, p.includes(left)]).toEqual([label, left, false]);
+    }
+    expect(JSON.stringify(result)).not.toContain('F-BUILDER'); // the orchestrator reads them in the report
+  });
+
+  test('later reviewers get findings without their evidence, and the milestone gets proof without its output', async () => {
+    const { calls } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2')], rulings: { 'slice s1:r1': { 'senior:x': { blocks: false, ruling: 'M1-R1' } } } }), {
+      ...ok,
+      'implement:': (c) => committed({ shas: [c.label], proof: [{ id: `${c.label.split(':')[1]}-E1`, how: 'BROKE-IT', output: 'LONG-OUTPUT' }] }),
+      'review:senior:slice s1': () => ({ findings: [{ ...found('x').findings[0], summary: 'SUMMARY', evidence: 'LONG-EVIDENCE' }] }),
+    });
+    expect(promptOf(calls, 'review:senior:slice s1:r1')).toContain('LONG-OUTPUT');
+    const p = promptOf(calls, 'review:senior:milestone:r1');
+    for (const kept of ['SUMMARY', 'M1-R1', 'BROKE-IT']) expect(p).toContain(kept);
+    for (const left of ['LONG-EVIDENCE', 'LONG-OUTPUT']) expect(p).not.toContain(left);
   });
 });
 
@@ -206,7 +233,7 @@ describe('draft and design', () => {
 
   test('a second redraft stops the run', async () => {
     const { result, labels } = await run(ARGS(), { ...ok, 'design:': () => redraft });
-    expect(result).toMatchObject({ kind: 'design-unsettled', slice: 's1', direction: 'USE-THE-QUEUE', answerKey: 'design:s1:d2' });
+    expect(result).toMatchObject({ kind: 'design-unsettled', slice: 's1', direction: 'USE-THE-QUEUE', answerKey: 'draft:s1:d2' });
     expect(labels.at(-1)).toBe('design:s1:d2');
   });
 
@@ -219,6 +246,50 @@ describe('draft and design', () => {
     const { labels, calls } = await run(ARGS({ slices: [SLICE('s1', { draft: false })] }), ok);
     expect(labels[0]).toBe('implement:s1');
     expect(promptOf(calls, 'implement:s1')).not.toContain('draft');
+  });
+});
+
+describe('what the script checks itself', () => {
+  const blocked1 = { 'slice s1:r1': { ...blocks('senior:x', 'senior:y') } };
+
+  test('silence about a finding that blocked is not approval', async () => {
+    const say = (resolved: string[], again: string[] = []) => run(ARGS({ rulings: blocked1 }), { ...ok, 'review:senior:slice': once(found('x', 'y'), { ...found(...again), resolved }) });
+    expect((await say(['x'])).result).toMatchObject({ kind: 'unconfirmed', missing: ['senior:y'], answerKey: 'review:senior:slice s1:r2' });
+    expect((await say(['x', 'senior:y'])).result.status).toBe('complete');
+    expect((await say(['x'], ['y'])).result).toMatchObject({ kind: 'needs-rulings', missing: ['senior:y'] });
+  });
+
+  test('a builder that commits nothing stops the run', async () => {
+    const { result, labels } = await run(ARGS(), { ...ok, 'implement:': (c) => ({ ...implemented(c), shas: [] }) });
+    expect(result).toMatchObject({ kind: 'implementer-blocked', slice: 's1', answerKey: 'implement:s1' });
+    expect(labels.at(-1)).toBe('implement:s1');
+  });
+
+  test('the first review sees the planned files and those the builder added', async () => {
+    const { calls } = await run(ARGS(), { ...ok, 'implement:': (c) => ({ ...implemented(c), extraFiles: [{ file: 'EXTRA.ts', reason: 'why' }] }) });
+    for (const part of ['s1.ts', 'EXTRA.ts']) expect(promptOf(calls, 'review:senior:slice s1:r1')).toContain(part);
+  });
+
+  test('one slice that everybody reviewed whole is not reviewed again; after a fix, or with a reviewer missing, it is', async () => {
+    const again = async (over: Record<string, any>, responders = {}) => (await run(ARGS(over), { ...ok, ...responders })).labels.some((l) => l.includes(':milestone:'));
+    expect(await again({})).toBe(false);
+    expect(await again({ rulings: { 'slice s1:r1': blocks('senior:x') } }, { 'review:senior:slice': once(found('x')) })).toBe(true);
+    expect(await again({ slices: [SLICE('s1'), SLICE('s2')] })).toBe(true);
+    expect(await again({ slices: [SLICE('s1', { head: 'old' })] })).toBe(true);
+    expect(await again({ reviewers: [...REVIEWERS, { name: 'security', agent: 'sec', slices: [] }] })).toBe(true);
+  });
+
+  test('a slice finished in an earlier run is not built again, and the next one starts from its head', async () => {
+    const { calls, labels, result } = await run(ARGS({ slices: [SLICE('s1', { head: 'old1' }), SLICE('s2')] }), ok);
+    expect(labels.some((l) => l.includes('s1'))).toBe(false);
+    expect(promptOf(calls, 'review:senior:slice s2:r1')).toContain('old1..');
+    expect(promptOf(calls, 'review:senior:milestone:r1')).toContain('base0..');
+    expect(result.done.map((d: any) => [d.slice, d.base])).toEqual([['s1', 'base0'], ['s2', 'old1']]);
+  });
+
+  test('every prompt but the run check names the checkout to work in', async () => {
+    const { calls } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2')], runCheck: 'rc' }), ok);
+    for (const c of calls) if (!c.label.startsWith('run-check')) expect([c.label, c.prompt.includes('Checkout: /repo ')]).toEqual([c.label, true]);
   });
 });
 
@@ -286,7 +357,7 @@ describe('rulings', () => {
   });
 
   test('the milestone reviewers see what was already ruled', async () => {
-    const { calls } = await run(ARGS({ rulings: { 'slice s1:r1': waits(...ids) } }), both);
+    const { calls } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2')], rulings: { 'slice s1:r1': waits(...ids), 'slice s2:r1': waits(...ids) } }), both);
     const p = promptOf(calls, 'review:senior:milestone:r1');
     expect(p).toContain('senior:y');
     expect(p).toContain('M1-R2');
@@ -317,7 +388,7 @@ describe('fix and confirm', () => {
   });
 
   test('a new finding in a confirm round comes back for a ruling', async () => {
-    const { result } = await run(ARGS({ rulings: first }), { ...mixed, 'review:senior:slice': once(found('x'), found('new')) });
+    const { result } = await run(ARGS({ rulings: first }), { ...mixed, 'review:senior:slice': once(found('x'), { ...found('new'), resolved: ['x'] }) });
     expect(result).toMatchObject({ kind: 'needs-rulings', rulingsKey: 'slice s1:r2', missing: ['senior:new'] });
   });
 
@@ -347,7 +418,7 @@ describe('milestone end', () => {
   test('the milestone review covers every commit and expectation, and its fixes come before the run check', async () => {
     const { calls, labels } = await run(
       ARGS({ slices: [SLICE('s1'), SLICE('s2')], runCheck: 'rc', rulings: { 'milestone:r1': blocks('senior:m') } }),
-      { ...ok, 'review:senior:milestone': once(found('m')), 'fix:': () => committed({ shas: ['last'] }) },
+      { ...ok, 'review:senior:milestone': once(found('m'), { findings: [], resolved: ['m'] }), 'fix:': () => committed({ shas: ['last'] }) },
     );
     const p = promptOf(calls, 'review:senior:milestone:r1');
     for (const part of ['base0..', 's1 works', 's2 works']) expect(p).toContain(part);
@@ -389,12 +460,12 @@ describe('exceptions', () => {
   const rulings = { 'slice s1:r1': blocks('senior:x') };
   const red = { 'run-check:': () => ({ pass: false, tail: 't' }) };
   const cases: Array<[string, Record<string, any>, Record<string, Responder>, Record<string, any>, string]> = [
-    ['draft question', {}, { 'draft:': () => question }, { kind: 'question', slice: 's1', answerKey: 'draft:s1:d1', questions: ['which?'], facts: ['F-Q'] }, 'draft:s1:d1'],
+    ['draft question', {}, { 'draft:': () => question }, { kind: 'question', slice: 's1', answerKey: 'draft:s1:d1', questions: ['which?'] }, 'draft:s1:d1'],
     ['draft null', {}, { 'draft:': () => null }, { kind: 'implementer-null' }, 'draft:s1:d1'],
     ['architect question', {}, { 'design:': () => question }, { kind: 'question', answerKey: 'design:s1:d1' }, 'design:s1:d1'],
     ['architect null', {}, { 'design:': () => null }, { kind: 'architect-null' }, 'design:s1:d1'],
     ['implementer question', {}, { 'implement:': () => question }, { kind: 'question', answerKey: 'implement:s1' }, 'implement:s1'],
-    ['implementer blocked', {}, { 'implement:': () => blocked }, { kind: 'implementer-blocked', hookLog: 'red', facts: ['F-B'] }, 'implement:s1'],
+    ['implementer blocked', {}, { 'implement:': () => blocked }, { kind: 'implementer-blocked', hookLog: 'red' }, 'implement:s1'],
     ['simplify null', {}, { 'simplify:': () => null }, { kind: 'simplify-null', slice: 's1' }, 'simplify:slice s1'],
     ['simplify blocked', {}, { 'simplify:': () => blocked }, { kind: 'simplify-blocked', slice: 's1' }, 'simplify:slice s1'],
     ['one reviewer null', {}, { 'review:test:': () => null }, { kind: 'reviewers-null', slice: 's1', missing: ['test'] }, 'review:test:slice s1:r1'],
@@ -444,10 +515,10 @@ describe('resume', () => {
   });
 
   test('what changes between runs comes after what stays the same', async () => {
-    const { calls } = await run(ARGS({ standards: 'NOTES', answers: { 'review:senior:milestone:r1': ['ANSWER'] }, rulings: { 'slice s1:r1': waits('senior:x') } }), {
+    const { calls } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2')], standards: 'NOTES', answers: { 'review:senior:milestone:r1': ['ANSWER'] }, rulings: { 'slice s1:r1': waits('senior:x') } }), {
       ...ok,
       'implement:': (c) => ({ ...implemented(c), facts: ['FACT'] }),
-      'review:senior:slice': () => found('x'),
+      'review:senior:slice s1': () => found('x'),
     });
     const p = promptOf(calls, 'review:senior:milestone:r1');
     const at = ['NOTES', 'Workspace: ', 'Full depth', 's1 works', 'M1-R2', 'FACT', 'ANSWER'].map((part) => p.indexOf(part));

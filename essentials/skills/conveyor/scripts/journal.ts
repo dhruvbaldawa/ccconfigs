@@ -93,3 +93,28 @@ export function slicesOf(steps: Step[]): { id: string; shas: string[]; done: boo
   }
   return slices;
 }
+
+/** What one agent took, from its transcript. */
+export function costOf(dir: string, agentId: string) {
+  const file = join(dir, `agent-${agentId}.jsonl`);
+  const entries = existsSync(file) ? parseLines(readFileSync(file, 'utf8')) : [];
+  const times = entries.map((e) => Date.parse(e.timestamp)).filter((t) => !Number.isNaN(t));
+  // One message can span several lines, each with the usage so far: the last one counts.
+  const messages = new Map<string, { at: number; usage: any }>();
+  for (const e of entries) {
+    const m = e.message;
+    if (m?.id && m.usage) messages.set(m.id, { at: messages.get(m.id)?.at ?? Date.parse(e.timestamp), usage: m.usage });
+  }
+  let output = 0, opening = 0, context = 0, rewritten = 0, before = NaN;
+  for (const { at, usage: u } of messages.values()) {
+    const cached = u.cache_read_input_tokens ?? 0, written = u.cache_creation_input_tokens ?? 0;
+    output += u.output_tokens ?? 0;
+    context = (u.input_tokens ?? 0) + cached + written || context;
+    opening ||= context;
+    // A subagent's cache lasts 5 minutes: after a longer wait all of it is written again.
+    if (at - before > 5 * 60_000 && written > cached) rewritten += written;
+    before = at;
+  }
+  const start = times.length ? Math.min(...times) : 0, end = times.length ? Math.max(...times) : 0;
+  return { start, end, minutes: Math.round((end - start) / 6000) / 10, output, opening, context, rewritten };
+}

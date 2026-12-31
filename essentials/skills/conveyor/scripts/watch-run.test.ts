@@ -148,6 +148,15 @@ describe('stall', () => {
     expect(scan(dir)).toEqual(['started implement:s1', 'finished implement:s1']);
   });
 
+  test('the agent of a step that ran again does not stall; the one that replaced it does', () => {
+    const dir = stallDir(20);
+    const [first] = readFileSync(join(dir, 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    appendFileSync(join(dir, 'journal.jsonl'), jl({ ...first, key: 'again', agentId: 'again' }));
+    expect(scan(dir).filter((l) => l.startsWith('stall'))).toEqual([]);
+    writeFileSync(join(dir, 'agent-again.jsonl'), jl(assistant('m9', minsAgo(30), [toolUse('tu9', 'Read')])));
+    expect(scan(dir).filter((l) => l.startsWith('stall'))).toEqual(['stall implement:s1 Read 30min']);
+  });
+
   test('unanswered tool_use 9 min old → no stall', () => {
     expect(scan(stallDir(9))).toEqual(['started implement:s1']);
   });
@@ -466,7 +475,7 @@ describe('CLI', () => {
 
   test('by default says nothing of steps, and --slices tells of a finished slice once, with its commit', async () => {
     const settings = join(runDir(), 'settings.json');
-    writeFileSync(settings, JSON.stringify({ slices: [{ id: 's1' }, { id: 's2' }] }));
+    writeFileSync(settings, JSON.stringify({ slices: [{ id: 's1', branch: 'm6-s1' }, { id: 's2' }] }));
     const lines = (entries: object[], args: string[]) => {
       const dir = runDir();
       writeFileSync(join(dir, 'journal.jsonl'), jl(...entries));
@@ -480,7 +489,7 @@ describe('CLI', () => {
       { type: 'started', key: 'k2', agentId: 'a2', label: 'draft:s2:d1' },
     ];
     expect(await lines(run, [])).toEqual(['stall draft:s2:d1 Bash']);
-    expect(await lines(run, ['--slices', settings])).toEqual(['slice-done s1 abc', 'stall draft:s2:d1 Bash']);
+    expect(await lines(run, ['--slices', settings])).toEqual(['slice-done s1 abc m6-s1', 'stall draft:s2:d1 Bash']);
   }, CLI_TIMEOUT);
 
   test('--state writes the given file instead of the default', async () => {

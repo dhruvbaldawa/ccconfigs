@@ -3,13 +3,12 @@
 // usage: bun conveyor.ts prepare <workspace>
 //        bun conveyor.ts status <workspace> [<transcript dir>]
 //        bun conveyor.ts report <workspace> [<transcript dir>]
-//        bun conveyor.ts causes <workspace>
 // The transcript dir is needed once: status and report remember it.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 
-import { parseLines, readSteps, slicesOf, type Step } from './journal';
+import { costOf, parseLines, readSteps, slicesOf, type Step } from './journal';
 
 const SKILL = join(import.meta.dir, '..');
 
@@ -140,9 +139,9 @@ export function withSettings(source: string, settings: unknown): string {
   return source.replace(SETTINGS_BLOCK, (_all, begin, end) => `${begin}const settings = ${JSON.stringify(settings)}\n${end}`);
 }
 
-const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '');
+export const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '');
 
-function load(ws: string) {
+export function load(ws: string) {
   const settings = JSON.parse(readFileSync(join(ws, 'settings.json'), 'utf8'));
   const ids: string[] = (settings.slices ?? []).map((s: any) => s.id);
   const { rulings, problems } = parseRulings(read(join(ws, 'rulings.md')), ids);
@@ -152,9 +151,32 @@ function load(ws: string) {
   return { settings, rulings };
 }
 
+/** What must be true before a run starts: agents build from the settings what the user agreed to in the plan, in a checkout of their own. */
+function problemsBeforeLaunch(ws: string, settings: any): string[] {
+  const problems: string[] = [];
+  const git = (...args: string[]) => Bun.spawnSync(['git', '-C', settings.repo, ...args], { stdin: 'ignore', stderr: 'ignore' }).stdout.toString().trim();
+  const base = settings.repo ? git('rev-parse', '--verify', `${settings.baseSha}^{commit}`) : '';
+  if (!base) problems.push('settings.json needs repo, the absolute path of the checkout the agents work in, and a baseSha that exists there');
+  else {
+    if (git('rev-parse', 'HEAD') !== base) problems.push(`HEAD of ${settings.repo} is not baseSha`);
+    if (git('status', '--porcelain')) problems.push(`${settings.repo} has uncommitted changes, which the architect would take for the draft`);
+  }
+  for (const name of readdirSync(dirname(ws))) {
+    const other = join(dirname(ws), name);
+    if (other === ws || !existsSync(join(other, 'run.json')) || !existsSync(join(other, 'settings.json')) || existsSync(join(other, 'numbers.json'))) continue;
+    if (JSON.parse(read(join(other, 'settings.json'))).repo === settings.repo) problems.push(`${other} has a run in the same checkout that never got to its retro: use another worktree, or finish that one`);
+  }
+  return problems;
+}
+
 export function prepare(ws: string): string {
   const { settings, rulings } = load(ws);
   const script = join(ws, 'workflow.js');
+  const plan = flat(read(join(ws, 'plan.md')));
+  const problems = settings.slices.flatMap((s: any) => s.expectations ?? []).filter((e: any) => !plan.includes(e.id) || !plan.includes(flat(e.text)))
+    .map((e: any) => `${e.id} is not in plan.md in the same words, so the user has not agreed to it`);
+  if (!existsSync(script)) problems.push(...problemsBeforeLaunch(ws, settings));
+  if (problems.length) throw new Error(problems.join('\n'));
   const { title, ...rest } = settings;
   let source = read(script);
   if (!source) {
@@ -201,7 +223,7 @@ export function causes(ws: string): { repeated: string[]; once: string[] } {
   };
 }
 
-const causesText = (ws: string) => {
+export const causesText = (ws: string) => {
   const { repeated, once } = causes(ws);
   return ['Came up more than once, or got past their check. Each needs a check:', ...(repeated.length ? repeated : ['None.']),
     '', 'Came up once:', ...(once.length ? once.slice(-20) : ['None.'])].join('\n');
@@ -233,66 +255,77 @@ export function findingsOf(steps: Step[]): Finding[] {
 }
 
 /** The run's transcript dir: the one given, which is kept, or the one kept last. A session that lost its memory has only the workspace. */
-function runDir(ws: string, given?: string): string {
+export function runDir(ws: string, given?: string): string {
   const kept = join(ws, 'run.json');
   if (given) writeFileSync(kept, JSON.stringify({ transcriptDir: resolve(given) }));
   if (!existsSync(kept)) throw new Error('which run? Give its transcript dir once');
   return JSON.parse(readFileSync(kept, 'utf8')).transcriptDir;
 }
 
-export function status(ws: string, given?: string): string {
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * Where the run stands: the workspace's own workflow.js, run with the results in
+ * the journal in place of agents. It gives what the workflow returned, or the
+ * first call without a result. A call whose prompt has changed since, because a
+ * ruling answers it, has none: a resume would run it again.
+ */
+async function replay(ws: string, dir: string, steps: Step[], settings: any, rulings: Ruling[]): Promise<{ next?: string; result?: any }> {
+  const { title: _title, ...rest } = settings;
+  const source = withSettings(read(join(ws, 'workflow.js')), { ...rest, workspace: ws, ...compile(rulings) }).replace(/^export const meta = \{[\s\S]*?^\};?$/m, '');
+  const sameQuestion = (agentId: string, prompt: string) => {
+    const [first] = parseLines(read(join(dir, `agent-${agentId}.jsonl`)));
+    if (!first) return true;
+    // The transcript has the prompt under a header, with every line indented.
+    const content = first.message?.content ?? '';
+    return flat(typeof content === 'string' ? content : content.map((c: any) => c.text ?? '').join('\n')).includes(flat(prompt));
+  };
+  return new Promise((resolve, reject) => {
+    const agent = (prompt: string, { label }: { label: string }) => {
+      const step = steps.find((s) => s.label === label && s.finished);
+      if (step && sameQuestion(step.agentId, prompt)) return Promise.resolve(step.result ?? null);
+      resolve({ next: label });
+      return new Promise(() => {});
+    };
+    const parallel = (thunks: (() => Promise<any>)[]) => Promise.all(thunks.map((t) => t()));
+    new AsyncFunction('agent', 'parallel', 'log', 'args', source)(agent, parallel, () => {}, undefined).then((result: any) => resolve({ result }), reject);
+  });
+}
+
+export async function status(ws: string, given?: string): Promise<string> {
   const dir = runDir(ws, given);
   const { settings, rulings } = load(ws);
   const steps = readSteps(dir, settings.slices.map((s: any) => s.id));
   const started = slicesOf(steps);
-  const { rulings: ruled, answers } = compile(rulings);
-  const last = steps.at(-1);
+  const { next, result } = await replay(ws, dir, steps, settings, rulings);
   const out = [settings.title ?? 'conveyor run', `Run: ${basename(dir)}, transcript dir ${dir}`, '', 'Slices:'];
   for (const s of settings.slices) {
     const run = started.find((x) => x.id === s.id);
-    out.push(`- ${s.id}: ${!run ? 'not started' : run.done ? 'done' : 'in progress'}${run?.shas.length ? ', head ' + run.shas.at(-1) : ''}`);
+    const done = s.head || run?.done || result?.status === 'complete';
+    const head = run?.shas.at(-1) ?? s.head;
+    out.push(`- ${s.id}: ${done ? 'done' : run ? 'in progress' : 'not started'}${head ? ', head ' + head : ''}`);
   }
-  if (last) out.push('', `Last step: ${last.label}, ${last.finished ? 'finished' : 'running'}`);
-  const waiting = findingsOf(steps).filter((f) => !ruled[f.round]?.[f.id]);
-  if (waiting.length) {
-    out.push('', 'Findings that need a ruling. Put each line under its ruling, as Blocks or Waits:');
-    for (const round of new Set(waiting.map((f) => f.round))) {
-      const [, scope, n] = /^(.+):r(\d+)$/.exec(round)!;
-      if (+n > 1) out.push(`${+n - 1} fix${+n > 2 ? 'es' : ''} did not settle ${scope}: is it the same trouble again?`);
-    }
-    for (const f of waiting) out.push(`- [${f.severity}] ${f.file}: ${f.summary.slice(0, 200)}`, `Waits: ${f.round} · ${f.id}`);
-  }
-  if (waiting.length) {
-    out.push('', 'If something blocks, a ruling can also ask for one or both of these ("After a fix" in SKILL.md):');
-    for (const round of new Set(waiting.map((f) => f.round))) out.push(`Architect: ${round}`, `Full review: ${round}`);
-    const { repeated, once } = causes(ws);
-    out.push('', 'A ruling that blocks names its Cause. Causes so far, to be named in the same words when it is the same one:', ...(repeated.length + once.length ? [...repeated, ...once.slice(-20)] : ['None.']));
-  }
-  const asking = steps.filter((s) => ['question', 'blocked'].includes(s.result?.status) && !answers[s.label]);
-  if (asking.length) {
-    out.push('', 'Calls that wait for an answer:');
-    for (const s of asking) out.push(`- ${s.result.status}: ${[s.result.summary, ...(s.result.questions ?? [])].join(' ')}`, `Answers: ${s.label}`);
-  }
-  return out.join('\n') + '\n';
-}
+  if (next) return [...out, '', `Next, or running now: ${next}`, 'If the workflow has returned, this call gave no result: see the kinds that end in -null.'].join('\n') + '\n';
+  if (result.status === 'complete') return [...out, '', `Complete, head ${result.head}. Push it, and when CI is green follow ${join(SKILL, 'reference/finish.md')}.`].join('\n') + '\n';
 
-/** Minutes, output tokens and last context size of one agent, from its transcript. */
-function cost(dir: string, agentId: string) {
-  const entries = parseLines(read(join(dir, `agent-${agentId}.jsonl`)));
-  const times = entries.map((e) => Date.parse(e.timestamp)).filter((t) => !Number.isNaN(t));
-  // One message can span several lines, each with the usage so far: the last one counts.
-  const output = new Map<string, number>();
-  let context = 0;
-  for (const { message: m } of entries) {
-    if (!m?.id || !m.usage) continue;
-    output.set(m.id, m.usage.output_tokens ?? 0);
-    context = (m.usage.input_tokens ?? 0) + (m.usage.cache_read_input_tokens ?? 0) + (m.usage.cache_creation_input_tokens ?? 0) || context;
+  out.push('', `Stopped: ${result.kind}${result.scope ?? result.slice ? ` in ${result.scope ?? result.slice}` : ''}`);
+  for (const text of [result.summary, ...(result.questions ?? []), ...(result.problems ?? []), result.direction, result.tail?.slice(-1500)]) if (text) out.push(text);
+  for (const e of result.expectations ?? []) out.push(`- ${e.id}: ${e.text}`);
+  if (result.kind !== 'needs-rulings') {
+    for (const f of result.findings ?? []) out.push(`- ${f.id} ${f.file}: ${f.summary.slice(0, 200)}`);
+    if (result.kind === 'unconfirmed' || result.kind === 'reviewers-null') out.push(...result.missing.map((m: string) => `- ${m}`));
+    if (result.answerKey) out.push(`Answers: ${result.answerKey}`);
+    return out.join('\n') + '\n';
   }
-  return {
-    minutes: times.length ? Math.round((Math.max(...times) - Math.min(...times)) / 6000) / 10 : 0,
-    output: [...output.values()].reduce((a, b) => a + b, 0),
-    context,
-  };
+  const [, scope, n] = /^(.+):r(\d+)$/.exec(result.rulingsKey)!;
+  if (+n > 1) out.push(`${+n - 1} fix${+n > 2 ? 'es' : ''} did not settle ${scope}: is it the same trouble again?`);
+  out.push('', 'Findings that need a ruling. Put each line under its ruling, as Blocks or Waits:');
+  for (const f of result.findings.filter((f: any) => result.missing.includes(f.id))) out.push(`- [${f.severity}] ${f.file}: ${f.summary.slice(0, 200)}`, `Waits: ${result.rulingsKey} · ${f.id}`);
+  out.push('', 'If something blocks, a ruling can also ask for one or both of these ("After a fix" in SKILL.md):', `Architect: ${result.rulingsKey}`, `Full review: ${result.rulingsKey}`);
+  const { repeated, once } = causes(ws);
+  out.push('', 'A ruling that blocks names its Cause. Causes so far, to be named in the same words when it is the same one:', ...(repeated.length + once.length ? [...repeated, ...once.slice(-20)] : ['None.']));
+  return out.join('\n') + '\n';
 }
 
 /** Writes a draft of the report's facts, which is too long to print into a session. The outcome, CI and what was not verified are the orchestrator's to write. */
@@ -325,12 +358,13 @@ export function report(ws: string, given?: string): string {
   const found = (f: (typeof findings)[number]) => `- [${f.severity}] ${f.file}: ${f.summary} (${f.id}, ${f.round}, ${f.ruled?.ruling ?? 'NO RULING'})`;
   out.push(...section('Findings that blocked', findings.filter((f) => f.ruled?.blocks).map(found)));
   out.push(...section('Causes that need a check', causes(ws).repeated));
+  out.push(...section('Improvements', [read(join(ws, 'retro.md')).trim() || 'NO RETRO YET: do it first, see reference/finish.md.']));
   out.push(...section('Clean-up list', findings.filter((f) => !f.ruled?.blocks).map(found)));
   out.push(...section('Decisions the agents made', carried('decisions')));
   out.push(...section('Facts for the next milestone', carried('facts')));
   out.push(...section('Time and tokens', ['| Step | Minutes | Output tokens | Context at the end |', '|---|---|---|---|',
     ...steps.map((s) => {
-      const c = cost(dir, s.agentId);
+      const c = costOf(dir, s.agentId);
       return `| ${s.label} | ${c.minutes} | ${c.output} | ${c.context} |`;
     })]));
   const draft = join(ws, 'report-draft.md');
@@ -340,18 +374,17 @@ export function report(ws: string, given?: string): string {
 
 if (import.meta.main) {
   const [command, ws, dir] = process.argv.slice(2);
-  const commands: Record<string, () => string> = {
+  const commands: Record<string, () => string | Promise<string>> = {
     prepare: () => prepare(resolve(ws)),
     status: () => status(resolve(ws), dir),
     report: () => report(resolve(ws), dir),
-    causes: () => causesText(resolve(ws)),
   };
   if (!commands[command] || !ws) {
-    console.error('usage: bun conveyor.ts prepare <workspace> | status <workspace> [<transcript dir>] | report <workspace> [<transcript dir>] | causes <workspace>');
+    console.error('usage: bun conveyor.ts prepare <workspace> | status <workspace> [<transcript dir>] | report <workspace> [<transcript dir>]');
     process.exit(2);
   }
   try {
-    console.log(commands[command]().trimEnd());
+    console.log((await commands[command]()).trimEnd());
   } catch (e) {
     console.error((e as Error).message);
     process.exit(1);

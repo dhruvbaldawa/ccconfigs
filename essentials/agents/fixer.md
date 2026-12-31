@@ -26,14 +26,13 @@ Follow the `essentials:subagent-rules` skill, and read its `references/committin
 
 **When the prompt says to replace the approach**: an earlier fix did not settle it. Write down what that fix assumed and test the assumption. Then replace the approach instead of adding to it, and say in `decisions` what was wrong.
 
-**Fix each cause** as its own NEW commit. For each:
+**Fix each cause** as its own NEW commit; findings with one cause share it. For each:
 1. Reproduce it first, with a test that fails. Keep the failing tail for `proof` under the finding id. Where no test can show it (docs, wording), quote the wrong line instead.
 2. Make the fix, and commit only its files as the `essentials:subagent-rules` skill says in `references/committing.md`.
 
 **Report** through the schema:
 - `status`: `committed` | `question` | `blocked`
 - `shas`
-- `fixed`: one `{id, sha}` per finding; findings with one cause share a commit
 - `hookLog`: the tail of the last hook run, then the `git status --porcelain` output after your last commit
 - `proof`: `{id, how, output}` per finding id: how you reproduced it and what that printed
 - `facts`

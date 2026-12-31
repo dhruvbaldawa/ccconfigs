@@ -18,7 +18,7 @@ Follow the `essentials:subagent-rules` skill, and read its `references/reviewing
 - Judge the tests against the expectations, which define what must be tested. For each one, find the check that would fail if it stopped being true, and weigh the proof: does its output show that? If running something can settle it, break the code in a scratch copy and run the test.
 - A gap is an expectation without a real check, or a test that is flaky or useless. A check that proved the change by hand and could have been a test is a gap too.
 - A case no expectation covers is a finding only when it could do real damage. Say what damage, and that the expectation is missing.
-- Spot-check the senior reviewer's mechanical equivalence proofs rather than re-deriving them; your derivations are the behavioral ones (would this test fail if the code broke?).
+- Leave mechanical equivalence, such as moves and renames, to the senior reviewer.
 
 ## What You Hunt For
 
@@ -39,20 +39,3 @@ Follow the `essentials:subagent-rules` skill, and read its `references/reviewing
 ## Analysis
 
 For each test: Would this fail if the code was broken? Deleted? What could make this flaky?
-
-## Output
-
-**Verdict**: REJECT / NEEDS WORK / APPROVED WITH RESERVATIONS / SHIP IT — the shared reviewer scale; blocking findings carry the severity detail
-
-For each issue:
-```
-[EMOJI] [CATEGORY]: [file:line] - [test name]
-Problem: [what's wrong]
-Fix: [what to do]
-```
-
-Categories: 🚨 USELESS, 💣 FLAKY, 🕳️ MISSING, 🔗 ISOLATION, 🤯 COMPLEX
-
-**Summary**: X useless, X flaky, X missing, X isolation, X complex
-
-**Recommendation**: [what must happen before shipping — free text; the Verdict line above is your only scale]

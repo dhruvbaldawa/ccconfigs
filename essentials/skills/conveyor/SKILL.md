@@ -24,36 +24,7 @@ Not sure which it is → it is the user's.
 
 ## Seed
 
-1. **Plan the milestone**: before you write anything, invoke the `essentials:technical-planning` skill with the milestone as its argument. It settles the goal, the risks and their order, and what is deferred. Keep its questions for step 4, where the user gets them together. When PLAN.md or the milestone in it is missing, it writes that first, and the user agrees to it before you go on.
-2. **Read** the milestone in PLAN.md, and the Goals in the project's `DESIGN.md`. Invoke the `essentials:principles` skill unless its text is already in your context. Run `bun <skill-dir>/scripts/open-items.ts`: it shows your open items, and what other sessions have open or running here. Run `bun <skill-dir>/scripts/conveyor.ts causes <workspace>`: a cause from earlier milestones that this one could repeat becomes an expectation.
-3. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
-   - what will be true for the people who use it, and what is out of scope;
-   - the direction it is a step towards;
-   - the slices, the riskiest first where dependencies allow, 1–3 commits each, every commit naming its files and a message that describes the change only (no slice ids or other process markers);
-   - the **expectations** of each slice, with ids such as `M6-E4`. Each is something a person or a program can observe, and a check could show it false. Ask of every slice: what does it do when something fails, at its limits, and when someone without access tries?
-   - which slices touch access, secrets, money or data and so need the security reviewer, and which are too small or mechanical to need a draft;
-   - the two-way doors you already decided, as rulings.
-4. **Ask the user everything in one go**, before launch: every one-way door you can foresee, with your recommendation, plus
-   - **Execution** (/conveyor · manual);
-   - **Reviewers**, multi-select (senior-engineer-reviewer · test-reviewer · security-reviewer, for the slices that need it · any other agent that reviews); refuse none;
-   - **Push** (after each slice · at milestone end).
-   - Manual: stop here and execute in this session with the same steps.
-5. **Check tiers**, from the repo CLAUDE.md:
-   - `Check: <command>`, the commit tier, run by the pre-commit hook on every commit. Missing → ask the user for the command and offer to add the line. It should be quick: types, lint, format.
-   - `Run check: <command>`, optional, the run tier with the full test suite. It runs once, last, on the final head.
-   - CI runs after push.
-6. **Pre-flight**:
-   - The commit tier passes on the base SHA.
-   - A pre-commit hook runs the `Check:` command: `test -x "$(git rev-parse --git-path hooks/pre-commit)"` and read it. If not, stop and offer to install one.
-   - Every command the slices need is allowed in `.claude/settings.json`. Otherwise list the missing ones and ask the user once. A permission prompt nobody sees stalls the run for hours.
-   - The skills that agents invoke are installed: `simplify`, and `security-audit` when the security reviewer takes part.
-   - You and the agents can write to the main checkout's `.conveyor/` without a permission prompt, also from another worktree.
-   - Push access works: `git push --dry-run` to the integration target.
-   - Record the integration target: branch, push destination, PR or direct.
-7. **Workspace**: `.conveyor/<milestone>/` in the main checkout, the first line of `git worktree list`, also when you work in another worktree. So every worktree sees the same one, and it outlives them. `.conveyor/` is in `.git/info/exclude`. One session owns a workspace. You write four files, and `scripts/conveyor.ts` makes the rest (see Files):
-   - `plan.md`, `context.md` and `rulings.md`;
-   - `settings.json`; `reference/workflow-skeleton.md` defines every field. A slice's `planExcerpt` says what it is for and its known limits.
-8. **Go**: show `plan.md` and wait for the user's go. Nothing launches while an open question blocks a slice.
+First look for `.conveyor/<milestone>/` in the main checkout. When it exists, the milestone has begun: don't plan it again. Run `status` and go on from what it says (see Watch), or take it over (see Open items). Otherwise read `reference/seed.md` and follow it: plan, expectations, everything to ask the user, pre-flight, and the user's go. Launch nothing before that.
 
 ## Files
 
@@ -62,16 +33,19 @@ Not sure which it is → it is the user's.
 | `plan.md` | you, at seed | what we build and the expectations |
 | `context.md` | you, at seed | what every agent needs and no slice changes |
 | `rulings.md` | you, during the run | every decision, once |
+| `retro.md` | you, at Finish | what to do better, and who decides it |
 | `settings.json` | you, at seed | the run's settings |
 | `workflow.js`, `about/` | `conveyor.ts prepare` | never edit these |
+| `numbers.json` | `retro.ts` | the run's numbers, which outlive its transcripts |
 
 What happened in the run is in its `journal.jsonl`. Don't keep a log of it: ask the script.
 
 `bun <skill-dir>/scripts/conveyor.ts`:
-- `prepare <workspace>` checks `rulings.md`, writes the settings and rulings into `workflow.js`, and writes `about/<slice id>.md` for each slice and `about/milestone.md`. Run it before every launch and resume.
-- `status <workspace> [<transcript dir>]` says what is true now: the slices and their heads, the last step, and the findings and questions that wait for you, with the lines to rule on them. Give the transcript dir once, right after the launch; it is remembered with the run's id.
+- `prepare <workspace>` checks `rulings.md`, and that every expectation is in `plan.md` in the same words. It writes the settings and rulings into `workflow.js`, and writes `about/<slice id>.md` for each slice and `about/milestone.md`. Run it before every launch and resume.
+- `status <workspace> [<transcript dir>]` says what is true now: the slices and their heads, and what runs next, or why the run stopped and the lines to rule with. It works this out from the run's own files, so trust it over your memory. Give the transcript dir once, right after the launch; it is remembered with the run's id.
 - `report <workspace> [<transcript dir>]` writes the facts of the final report to `report-draft.md`.
-- `causes <workspace>` lists the causes of what blocked, in this milestone and the earlier ones, and which of them need a check.
+
+`bun <skill-dir>/scripts/retro.ts <workspace>` shows what earlier milestones left: their numbers, their improvements, and the causes of what blocked. After a run it also measures that run.
 
 ## Open items
 
@@ -88,7 +62,8 @@ A long session is compacted many times, and a summary loses things. Your open it
 - **Only what is open.** Write down what is promised, postponed or asked for and not done, when it comes up: a compaction gives no warning. Delete the line when it is done. Only the user drops one that isn't.
 - **A decision is an item only until it is written where it belongs**: a ruling for the current milestone, the project's own documents for the rest. There other sessions find it too.
 - **Don't note which run is active.** The script reads that from the runs' files, with the last activity. A run that is not finished and has been silent for long has probably stopped: `status` it, don't assume.
-- **One session, one file.** Never write to another session's. To take over from a session, first have the user confirm that it has ended. Then move its lines to yours, and give `status` your own transcript dir once you resume its run. `/clear` and a fork give you a new session id, so the same goes for them.
+- **One session, one file.** Never write to another session's. To take over from a session, first have the user confirm that it has ended. Then move its lines to yours. `/clear` and a fork give you a new session id, so the same goes for them.
+- **A run can only be resumed by the session that started it** (`claude --resume` keeps that session). To take over its run: `status`, then `report`, and keep that draft under another name. In `settings.json` give every finished slice its last commit as `head`, `prepare`, and launch anew. The run goes on with the first slice that has no `head`, and the milestone review still sees everything.
 - At Finish, the clean-up list becomes one line that points to the report. The script shows only the newest items of a long list, and tells you to clean it up.
 
 ## Launch
@@ -108,14 +83,32 @@ Arm a Monitor on the run's transcript dir (from the Workflow result):
 
 | Event | You do |
 |---|---|
-| `slice-done <id> <sha>` | Push it: `git push <remote> <sha>:refs/heads/<branch>`. Never a bare `git push`: the next agent may already have committed. |
+| `slice-done <id> <sha> [<branch>]` | Push it, open its pull request if it gets one, and watch CI (see Pushing and CI). |
 | workflow returns `needs-rulings` | Rule on every finding at once (see Rulings), `prepare` and resume. Do it promptly: the run is standing still. |
 | workflow returns `question` | Answer from the plan, the principles or a ruling, or ask the user; write a ruling that `Answers` the `answerKey`, `prepare` and resume. |
-| workflow returns `complete` | Push `result.head` explicitly, in both push modes: it carries the last slice and every milestone-end commit. Then do Finish. |
+| CI turns red | See Pushing and CI. |
+| workflow returns `complete` | Push `result.head`: it carries the last slice and every milestone-end commit. Once CI is green, do Finish. |
 | workflow returns another exception | See Exceptions. |
 | `stall <label> <tool> <N>min` | PushNotification to the user with agent, tool and minutes. A permission prompt is the user's to approve. A hung command: stop the run from `/workflows` and resume. |
-| `long <label> turns=N ctx=Kk` | PushNotification: "<label> is long: N turns, Kk". The user decides whether to split. |
 | agent message | Never reply (see Messaging). Facts and decisions reach later agents by themselves. Write a ruling only when you decide something because of it; what is the user's to decide goes to them. |
+
+## Pushing and CI
+
+Pushes, pull requests, CI and merge conflicts are yours; the agents never touch the remote.
+
+- **Push** a commit by its SHA: `git push <remote> <sha>:refs/heads/<branch>`. Never a bare `git push`: the next agent may already have committed.
+- **A pull request per slice**: the base of each is the branch of the slice before it. Commits from the milestone end go on the last one. Ask the user to merge none before `complete`, and then in order.
+- **Watch CI** after every push, in the background: `gh pr checks <branch> --watch --fail-fast`, or what the project uses.
+- **CI is red**: read why. A test that also fails without the change, or passes when run again, is not this run's fault: run it again, and make it an open item. Otherwise it is work for the run, since you don't write code:
+  1. Stop the workflow at the next `slice-done` or return. Look at what the stopped agent left uncommitted, and remove only that.
+  2. Put a slice before the first one that has not started. Its one expectation is the failed check, its `planExcerpt` says what CI showed, and `draft` is false. It gets the branch of the slice before it.
+  3. `prepare`, and resume. What is finished comes from the cache.
+- **A merge conflict** with the base branch waits until `complete`, unless a slice needs what is new there. Then it is a slice like the one above. Tell the user when a conflict changes what was agreed.
+
+## When the user changes an expectation
+
+- Its slice has not started → change `plan.md` and `settings.json` in the same words, `prepare`, and resume at the next stop.
+- Its slice has started or is done → leave that slice as it is, or all its work runs again. Write the user's ruling, and add a slice after the current one with the new expectation.
 
 ## Rulings
 
@@ -182,31 +175,18 @@ Every agent reads it first, so keep it short and leave out what only some slices
 - **Mechanics**: the check tiers, the integration target and the base SHA.
 - **Environment facts**: one line each, so each environment quirk is diagnosed once. Start from the facts in the last milestone's report that still hold.
 
-No decisions: those are rulings. No principles or code standards: agents preload the `essentials:principles` skill and read the repository's `CLAUDE.md`, and rules for a kind of file load by themselves. The facts and decisions that agents report travel to later agents in their prompts.
+No decisions: those are rulings. No principles or code standards: agents preload the `essentials:principles` skill and read the repository's `CLAUDE.md`, and rules for a kind of file load by themselves. What agents report travels in the prompts: all of it within a slice, and from there on only decisions and what the builder learned. An environment fact from another agent that later slices need goes here.
 
 ## Exceptions
 
-The workflow returns early with structured state, `done`, `head` and the facts gathered so far. Every kind, with what changes the outcome on resume, is in `reference/workflow-skeleton.md`.
+The workflow returns early with structured state, `done`, `head` and what is needed to decide. Every kind, with what changes the outcome on resume, is in `reference/workflow-skeleton.md`.
 
 Two of them question the plan, so don't just push them through:
 - `design-unsettled`: two drafts did not give a design the architect accepts. Settle the design yourself, or with the user when it is a one-way door.
 - `fixes-exhausted`: two fixes did not hold. What both assumed is probably wrong. A ruling with `Architect` for that round has the design looked at again and allows one more fix.
 
-Orchestrator events, outside the workflow: merge conflicts, and CI red after push.
-
 Write a ruling, usually one that `Answers` the call that should hear it, then `prepare` and resume. A resume replays every call before the changed one, so a lever on an earlier call re-runs everything after it. Fixing the environment or editing context.md changes no prompt: pair it with a ruling that `Answers` the failed call, or the same result replays from cache. `status` gives every slice's head, also after a resume.
 
 ## Finish
 
-1. **Shift left.** `report` lists every cause that came up twice, in this milestone or an earlier one, or that got past its check. Each gets something that stops it earlier next time, chosen by the principle "Put a rule where it can't be skipped".
-   - Propose it to the user as its own change, outside the milestone's commits.
-   - Prove it: put the original mistake back and see it caught.
-   - Then write a ruling with `Check: <cause> · <what catches it>`, which takes the cause off the list. If it comes up again after that, it is listed again.
-   - Not now → an open item. You are not finished while the list has a cause with neither.
-2. **Move lasting rulings** and the decisions among your open items to the project's `DESIGN.md`, as a proposed change, and delete the items that are done.
-3. **Report**, outcome first, in complete sentences. `conveyor.ts report` drafts everything below except CI status and what was not verified:
-   - slices with their commit SHAs, and each expectation with its proof;
-   - your rulings, listed apart from the user's;
-   - the clean-up list: findings that did not block, with their rulings, and every `unverified:<property>`;
-   - CI status, what was verified and what was not;
-   - review rounds per slice, and time and token use per agent.
+When the run is complete and CI is green, read `reference/finish.md` and follow it: look back, improve what is yours and propose the rest, move lasting rulings, report. The milestone is not finished without it.

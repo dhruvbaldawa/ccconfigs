@@ -43,7 +43,7 @@ beforeEach(() => {
   main = join(dir, 'main');
   tree = join(dir, 'tree');
   sh(['git', 'init', '-q', main], dir);
-  sh(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x'], main);
+  sh(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x'], main);
   sh(['git', 'worktree', 'add', '-q', tree], main);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));

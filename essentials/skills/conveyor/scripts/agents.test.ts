@@ -51,6 +51,17 @@ test('every other subagent, of any type, is told to invoke the rules', () => {
   for (const file of readdirSync(join(RULES, 'references'))) expect(additionalContext).toContain('`' + file.replace('.md', '') + '`');
 });
 
+test('after a compaction the whole conveyor skill is still there', () => {
+  // Claude Code brings back only the first 5,000 tokens of a skill; this text has about 3.5 characters to a token.
+  expect(readFileSync(join(PLUGIN, 'skills/conveyor/SKILL.md'), 'utf8').length).toBeLessThan(17_500);
+});
+
+test('every reference file that the conveyor skill names exists', () => {
+  const dir = join(PLUGIN, 'skills/conveyor');
+  const named = [...readFileSync(join(dir, 'SKILL.md'), 'utf8').matchAll(/`(reference\/[\w-]+\.md)`/g)].map((m) => m[1]);
+  expect([...new Set(named)].sort()).toEqual(readdirSync(join(dir, 'reference')).map((f) => `reference/${f}`).sort());
+});
+
 test('every preloaded skill exists, under its own name, and may be loaded by an agent', () => {
   for (const name of new Set(agents.flatMap(skillsOf))) {
     const path = join(PLUGIN, 'skills', name.replace('essentials:', ''), 'SKILL.md');

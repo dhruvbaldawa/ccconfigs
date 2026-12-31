@@ -26,11 +26,19 @@ const slice = (id: string) => ({
 });
 const SETTINGS = { title: "M6 · it's $& here", baseSha: 'base0', checkCommand: 'make check', reviewers: [{ name: 'senior', agent: 'a:senior' }, { name: 'test', agent: 'a:test' }], slices: [slice('s1'), slice('s2')] };
 
+const git = (...args: string[]) => {
+  const r = Bun.spawnSync(['git', ...args], { stdin: 'ignore' });
+  if (r.exitCode) throw new Error(r.stderr.toString());
+  return r.stdout.toString().trim();
+};
 function workspace(settings: Record<string, any> = SETTINGS, rulings = '') {
-  const ws = join(tempDir(), 'm6');
-  mkdirSync(ws);
+  const root = tempDir(), repo = join(root, 'repo'), ws = join(root, 'runs/m6');
+  mkdirSync(ws, { recursive: true });
+  git('init', '-q', repo);
+  git('-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'base');
+  settings = { repo, ...settings, baseSha: git('-C', repo, 'rev-parse', 'HEAD') };
   writeFileSync(join(ws, 'settings.json'), JSON.stringify(settings));
-  writeFileSync(join(ws, 'plan.md'), '# The plan\n');
+  writeFileSync(join(ws, 'plan.md'), ['# The plan', ...settings.slices.flatMap((s: any) => s.expectations ?? []).map((e: any) => `- ${e.id}: ${e.text}`), ''].join('\n'));
   if (rulings) writeFileSync(join(ws, 'rulings.md'), rulings);
   return ws;
 }
@@ -122,7 +130,7 @@ describe('prepare', () => {
     prepare(ws);
     const source = readFileSync(join(ws, 'workflow.js'), 'utf8');
     expect(source).toContain(`name: ${JSON.stringify(SETTINGS.title)},`);
-    expect(settingsIn(ws)).toMatchObject({ workspace: ws, baseSha: 'base0', slices: SETTINGS.slices, rulings: {}, answers: {} });
+    expect(settingsIn(ws)).toMatchObject({ workspace: ws, slices: SETTINGS.slices, rulings: {}, answers: {} });
     expect(withSettings(source, { a: '$1 $&' })).toContain('const settings = {"a":"$1 $&"}');
   });
 
@@ -149,6 +157,46 @@ describe('prepare', () => {
     expect(readFileSync(join(ws, 'about', 's1.md'), 'utf8')).toContain('do s1');
     expect(readFileSync(join(ws, 'about', 's1.md'), 'utf8')).toContain('- s1-E1: s1 works.');
     expect(readFileSync(join(ws, 'about', 'milestone.md'), 'utf8')).toStartWith('# The plan');
+  });
+
+  test('an expectation the user did not see in the plan, in those words, is refused', () => {
+    const ws = workspace();
+    writeFileSync(join(ws, 'plan.md'), '- s1-E1: s1\n  works.\n- s2-E1: s2 mostly works.\n');
+    expect(() => prepare(ws)).toThrow('s2-E1 is not in plan.md');
+    expect(() => prepare(ws)).not.toThrow('s1-E1');
+  });
+
+  test('a run starts only in a clean checkout, at its base, that no other run uses', () => {
+    const problem = (change: (ws: string, repo: string) => void, settings = {}) => {
+      const ws = workspace({ ...SETTINGS, ...settings });
+      change(ws, JSON.parse(readFileSync(join(ws, 'settings.json'), 'utf8')).repo);
+      try {
+        return prepare(ws);
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    const commit = (repo: string) => git('-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'more');
+    const other = (files: string[]) => (ws: string, repo: string) => {
+      const dir = join(ws, '../m5');
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'settings.json'), JSON.stringify({ repo }));
+      for (const f of files) writeFileSync(join(dir, f), '{}');
+    };
+    expect(problem(() => {})).toStartWith('ready');
+    expect(problem((_ws, repo) => writeFileSync(join(repo, 'left.ts'), ''))).toContain('uncommitted changes');
+    expect(problem((_ws, repo) => commit(repo))).toContain('is not baseSha');
+    expect(problem(() => {}, { repo: '/no/such/place' })).toContain('needs repo');
+    expect(problem(other(['run.json']))).toContain('same checkout');
+    expect(problem(other(['run.json', 'numbers.json']))).toStartWith('ready');
+    expect(problem(other([]))).toStartWith('ready');
+  });
+
+  test('once the run has begun, its own commits do not stop a later prepare', () => {
+    const ws = workspace();
+    prepare(ws);
+    writeFileSync(join(JSON.parse(readFileSync(join(ws, 'settings.json'), 'utf8')).repo, 'draft.ts'), '');
+    expect(prepare(ws)).toStartWith('ready');
   });
 
   test('writes nothing when something is wrong', () => {
@@ -194,15 +242,15 @@ describe('the journal', () => {
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 
-/** Runs a workspace's workflow.js with stubbed agents and writes the journal and transcripts a real run leaves. */
+/** Runs a workspace's workflow.js with stubbed agents and writes the journal and transcripts a real run leaves: a header, then the prompt, indented. */
 async function runPrepared(ws: string, dir: string, answer: (label: string) => any) {
   const source = readFileSync(join(ws, 'workflow.js'), 'utf8').replace(/^export const meta = \{[\s\S]*?^\};?$/m, '');
   const journal: any[] = [{ type: 'launched' }];
-  const agent = async (_prompt: string, opts: any) => {
+  const agent = async (prompt: string, opts: any) => {
     const value = answer(opts.label);
     journal.push(started(opts.label), result(opts.label, value));
     const at = (s: number, output_tokens: number) => ({ type: 'assistant', timestamp: new Date(s * 1000).toISOString(), message: { id: 'm1', usage: { input_tokens: 5, output_tokens } } });
-    writeFileSync(join(dir, `agent-${opts.label}#1.jsonl`), [at(0, 1), at(90, 7)].map((x) => JSON.stringify(x)).join('\n'));
+    writeFileSync(join(dir, `agent-${opts.label}#1.jsonl`), [{ type: 'user', message: { content: `Header.\n\n${prompt.replace(/^/gm, '  ')}` } }, at(0, 1), at(90, 7)].map((x) => JSON.stringify(x)).join('\n'));
     return value;
   };
   const parallel = (thunks: Array<() => Promise<any>>) => Promise.all(thunks.map((t) => t()));
@@ -215,7 +263,7 @@ describe('a run from start to report', () => {
   const finding = (id: string) => ({ id, summary: `problem ${id}`, file: `${id}.ts:1`, severity: 'high', evidence: 'saw it' });
   const answer = (label: string) => {
     if (label === 'review:senior:slice s1:r1') return { findings: [finding('a'), finding('a'), finding('b')], facts: ['Node is 26'] };
-    if (label.startsWith('review:')) return { findings: [] };
+    if (label.startsWith('review:')) return { findings: [], resolved: ['a'] };
     if (label.startsWith('simplify:')) return { status: 'committed', summary: 'ok', shas: [] };
     const id = label.split(':')[1];
     return { status: 'committed', summary: 'ok', shas: [`sha-${label}`], hookLog: 'ok', decisions: [`chose ${label}`], proof: [{ id: `${id}-E1`, how: `broke ${id}`, output: 'red' }] };
@@ -227,7 +275,7 @@ describe('a run from start to report', () => {
     const stopped = await runPrepared(ws, dir, answer);
     expect(stopped.kind).toBe('needs-rulings');
 
-    const now = status(ws, dir);
+    const now = await status(ws, dir);
     expect(now).toContain('- s1: in progress, head sha-implement:s1');
     expect(now).toContain('- s2: not started');
     const lines = now.split('\n').filter((l) => l.startsWith('Waits: '));
@@ -238,7 +286,7 @@ describe('a run from start to report', () => {
     prepare(ws);
     const done = await runPrepared(ws, dir, answer);
     expect(done.status).toBe('complete');
-    expect(status(ws, dir)).not.toContain('need a ruling');
+    expect(await status(ws, dir)).not.toContain('need a ruling');
 
     const said = report(ws, dir);
     expect(said).toBe(`draft: ${join(ws, 'report-draft.md')}`);
@@ -256,45 +304,78 @@ describe('a run from start to report', () => {
     expect(part('Time and tokens')).toContain('| implement:s1 | 1.5 | 7 | 5 |');
   });
 
-  test('status remembers the run, so a session that lost its memory needs only the workspace', () => {
+  test('status remembers the run, so a session that lost its memory needs only the workspace', async () => {
     const ws = workspace(), dir = tempDir();
-    expect(() => status(ws)).toThrow('which run');
-    expect(status(ws, dir)).toContain('- s1: not started');
+    prepare(ws);
+    expect(status(ws)).rejects.toThrow('which run');
+    expect(await status(ws, dir)).toContain('- s1: not started');
     writeFileSync(join(dir, 'journal.jsonl'), JSON.stringify(started('implement:s1')));
-    expect(status(ws)).toContain('Last step: implement:s1, running');
-    expect(status(ws)).toContain(`Run: ${dir.split('/').at(-1)}, transcript dir ${dir}`);
+    expect(await status(ws)).toContain('Next, or running now: implement:s1');
+    expect(await status(ws)).toContain(`Run: ${dir.split('/').at(-1)}, transcript dir ${dir}`);
     report(ws);
     expect(readFileSync(join(ws, 'report-draft.md'), 'utf8')).toContain('| implement:s1 |');
   });
 
-  test('where findings wait, status names what a ruling can ask for, and says when a fix did not hold', () => {
+  /** Writes the rulings, prepares, runs to the next stop, and gives the status. */
+  const goOn = async (ws: string, dir: string, how: typeof answer, rulings = '') => {
+    writeFileSync(join(ws, 'rulings.md'), rulings);
+    prepare(ws);
+    await runPrepared(ws, dir, how);
+    return status(ws, dir);
+  };
+
+  test('where findings wait, status names what a ruling can ask for, and says when a fix did not hold', async () => {
     const ws = workspace(), dir = tempDir();
-    const journal = (round: number) => writeFileSync(join(dir, 'journal.jsonl'),
-      [started(`review:senior:slice s1:r${round}`), result(`review:senior:slice s1:r${round}`, { findings: [finding('a')] })].map((x) => JSON.stringify(x)).join('\n'));
-    journal(1);
-    expect(status(ws, dir)).toContain('Architect: slice s1:r1\nFull review: slice s1:r1');
-    expect(status(ws, dir)).not.toContain('did not settle');
-    journal(2);
-    expect(status(ws, dir)).toContain('1 fix did not settle slice s1');
-    writeFileSync(join(ws, 'rulings.md'), ruling('R1', ['Cause: nobody asked', 'Blocks: slice s1:r1 · senior:a']) + ruling('R2', ['Cause: nobody asked', 'Blocks: slice s1:r1 · test:b']));
-    expect(status(ws, dir)).toContain('- nobody asked (m6 R1, m6 R2)');
+    const again = (label: string) => (label.startsWith('review:senior:slice s1') ? { findings: [finding('a')], resolved: [] } : answer(label));
+    const first = await goOn(ws, dir, again);
+    expect(first).toContain('Architect: slice s1:r1\nFull review: slice s1:r1');
+    expect(first).not.toContain('did not settle');
+    const second = await goOn(ws, dir, again, ruling('R1', ['Cause: nobody asked', 'Blocks: slice s1:r1 · senior:a']) + ruling('R2', ['Cause: nobody asked', 'Blocks: slice s1:r1 · test:b']));
+    expect(second).toContain('1 fix did not settle slice s1');
+    expect(second).toContain('Waits: slice s1:r2 · senior:a');
+    expect(second).toContain('- nobody asked (m6 R1, m6 R2)');
     report(ws, dir);
     expect(readFileSync(join(ws, 'report-draft.md'), 'utf8')).toContain('## Causes that need a check\n\n- nobody asked (m6 R1, m6 R2)');
   });
 
-  test('a question shows with its label until a ruling answers it', () => {
+  test('a question shows until a ruling answers it, and again when the answer led to another', async () => {
     const ws = workspace(), dir = tempDir();
-    writeFileSync(join(dir, 'journal.jsonl'), [started('implement:s1'), result('implement:s1', { status: 'question', summary: 'unsure', questions: ['Which one?'] })].map((x) => JSON.stringify(x)).join('\n'));
-    expect(status(ws, dir)).toContain('- question: unsure Which one?\nAnswers: implement:s1');
-    writeFileSync(join(ws, 'rulings.md'), ruling('R1', ['Answers: implement:s1']));
-    expect(status(ws, dir)).not.toContain('Answers:');
+    const asks = (what: string) => (label: string) => (label === 'implement:s1' ? { status: 'question', summary: 'unsure', questions: [what] } : answer(label));
+    expect(await goOn(ws, dir, asks('Which "one"?'))).toContain('Stopped: question in s1\nunsure\nWhich "one"?\nAnswers: implement:s1');
+    const ruled = ruling('R1', ['Answers: implement:s1']).replace('do R1.', 'Take the "first" · café\\n.');
+    writeFileSync(join(ws, 'rulings.md'), ruled);
+    expect(await status(ws, dir)).toContain('Next, or running now: implement:s1');
+    expect(await goOn(ws, dir, asks('And then?'), ruled)).toContain('And then?\nAnswers: implement:s1');
   });
 
-  test('an expectation without proof stands out', () => {
+  test('a run of one slice is done when it is complete, though no step came after it', async () => {
+    const said = await goOn(workspace({ ...SETTINGS, slices: [slice('s1')] }), tempDir(), (label) => (label.startsWith('review:') ? { findings: [] } : answer(label)));
+    expect(said).toContain('- s1: done, head sha-implement:s1');
+    expect(said).toContain('Complete, head');
+  });
+
+  test('every other stop says why, with the key to answer, and a finished run says so', async () => {
+    const drafts = workspace({ ...SETTINGS, slices: [{ ...slice('s1'), draft: true }, slice('s2')] });
+    const turnedDown = await goOn(drafts, tempDir(), (label) => (label.startsWith('design:') ? { status: 'redraft', summary: 'no', direction: 'use the queue' } : answer(label)));
+    expect(turnedDown).toContain('Stopped: design-unsettled in s1\nno\nuse the queue\nAnswers: draft:s1:d2');
+    const unproven = await goOn(workspace(), tempDir(), (label) => ({ ...answer(label), proof: [] }));
+    expect(unproven).toContain('- s1-E1: s1 works.\nAnswers: prove:s1');
+    const silent = await goOn(workspace(), tempDir(), (label) => (label.startsWith('review:test') ? null : answer(label)));
+    expect(silent).toContain('Stopped: reviewers-null in slice s1\n- test');
+    const complete = await goOn(workspace(), tempDir(), (label) => (label.startsWith('review:') ? { findings: [] } : answer(label)));
+    expect(complete).toContain('- s2: done');
+    expect(complete).toContain('Complete, head sha-implement:s2.');
+  });
+
+  test('an expectation without proof stands out, and so does a missing retro', () => {
     const ws = workspace(), dir = tempDir();
     const blank = { shas: [], proof: [{ id: 's1-E1', how: 'trust me', output: ' ' }] };
     writeFileSync(join(dir, 'journal.jsonl'), [started('implement:s1'), result('implement:s1', blank)].map((x) => JSON.stringify(x)).join('\n'));
     report(ws, dir);
     expect(readFileSync(join(ws, 'report-draft.md'), 'utf8')).toContain('- s1-E1: s1 works. Proof: NONE');
+    expect(readFileSync(join(ws, 'report-draft.md'), 'utf8')).toContain('NO RETRO YET');
+    writeFileSync(join(ws, 'retro.md'), '- I1 · done · slow · faster\n');
+    report(ws, dir);
+    expect(readFileSync(join(ws, 'report-draft.md'), 'utf8')).toContain('## Improvements\n\n- I1 · done · slow · faster');
   });
 });
