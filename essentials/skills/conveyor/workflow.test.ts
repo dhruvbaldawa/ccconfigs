@@ -1,5 +1,5 @@
 // ABOUTME: Tests the conveyor workflow script's control flow by running its body with a stubbed agent() and recording calls.
-// ABOUTME: Covers drafts, proof, reviews, rulings, the two-fix limit, the milestone end, resume, and the file work in paystack.py.
+// ABOUTME: Covers drafts, proof, reviews, rulings, the two-fix limit, the architect in a fix, the milestone end, and resume.
 
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'fs';
@@ -437,7 +437,7 @@ describe('resume', () => {
       'review:senior:slice': () => found('x'),
     });
     const p = promptOf(calls, 'review:senior:milestone:r1');
-    const at = ['NOTES', 'Workspace: ', 'First review', 's1 works', 'M1-R2', 'FACT', 'ANSWER'].map((part) => p.indexOf(part));
+    const at = ['NOTES', 'Workspace: ', 'Full depth', 's1 works', 'M1-R2', 'FACT', 'ANSWER'].map((part) => p.indexOf(part));
     expect(at[0]).toBe(0);
     expect(at).toEqual([...at].sort((a, b) => a - b));
   });
@@ -450,61 +450,53 @@ describe('resume', () => {
   });
 });
 
-describe('the paystack reviewer', () => {
-  const PAYSTACK = { repo: '/repo', skill: '/skills/ps', safety: 'SAFETY-RULES' };
-  const L = 'review:paystack:slice s1:r1';
-  const row = (id: string) => ({ id, file: 'a.ts', severity: 'high', summary: `${id} is wrong` });
-  const steps: Record<string, Responder> = {
-    ...ok,
-    'review:paystack:': (c) => {
-      if (c.label.includes(':prepare')) return { ok: true, checkout: '/co', scratch: '/scr', base: 'B', head: 'H', about: '/ab' };
-      if (c.label.includes(':combine')) return { ok: true, candidates: 1 };
-      if (c.label.includes(':show')) return { ok: true, total: 0, raised: 1, findings: [] };
-      return { file: 'x' };
-    },
-  };
-  const args = (over = {}) => ARGS({ reviewers: ['paystack'], paystack: PAYSTACK, ...over });
-  const shows = (n: number): Responder => (_c, i) => (i < n ? { ok: true, total: 1, raised: 1, findings: [row('p')] } : { ok: true, total: 0, raised: 1, findings: [] });
+describe('what a ruling can ask for besides a fix', () => {
+  const K = 'slice s1:r1';
+  const again = { ...ok, 'review:senior:slice': once(found('x')) };
 
-  test('runs prepare, find, combine, check, show with the skill folder and the slice expectations', async () => {
-    const { calls, labels, result } = await run(args(), steps);
+  test('the architect looks at the findings together before the fix, and the fixer gets its direction', async () => {
+    const { calls, labels, result } = await run(ARGS({ rulings: { [K]: blocks('senior:x') }, rounds: { [K]: { architect: true } } }),
+      { ...again, 'consult:': () => ({ status: 'redraft', summary: 's', direction: 'ONE-LIST' }) });
     expect(result.status).toBe('complete');
-    expect(labels.filter((l) => l.startsWith(L))).toEqual(['prepare', 'find', 'combine', 'check', 'show'].map((s) => `${L}:${s}`));
-    expect(promptOf(calls, `${L}:prepare`)).toContain(`'/repo/.conveyor/m1/paystack.py' 'start' '/skills/ps' '/repo' 'base0' '/repo/.conveyor/m1/about/s1.md'`);
-    const find = promptOf(calls, `${L}:find`);
-    for (const part of ['instructions: /skills/ps/references', 'checkout: /co', 'SAFETY-RULES', 's1 works']) expect(find).toContain(part);
-    expect(calls.find((c) => c.label === `${L}:find`)!.opts.agentType).toBe('paystack-reviewer');
-    expect(calls.find((c) => c.label === `${L}:check`)!.opts.agentType).toBe('paystack-verifier');
+    expect(labels.slice(labels.indexOf(`review:test:${K}`) + 1).slice(0, 2)).toEqual([`consult:${K}`, `fix:${K}`]);
+    const consult = calls.find((c) => c.label === `consult:${K}`)!;
+    expect(consult.opts.agentType).toBe('essentials:architect');
+    expect(consult.prompt).toContain('problem x');
+    expect(consult.prompt).toContain('s1 works');
+    expect(promptOf(calls, `fix:${K}`)).toContain('ONE-LIST');
   });
 
-  test('a confirm round reads the fix commits and checks the findings that blocked', async () => {
-    const { calls, result } = await run(args({ rulings: { 'slice s1:r1': blocks('paystack:p') } }), {
-      ...steps,
-      'implement:': () => committed({ shas: ['impl'], proof: proofOf('s1-E1') }),
-      'review:paystack:slice s1:r1:show': shows(1),
-    });
+  test('without asking for it there is no architect in a fix, and its question stops the run', async () => {
+    const plain = await run(ARGS({ rulings: { [K]: blocks('senior:x') } }), again);
+    expect(plain.labels.some((l) => l.startsWith('consult:'))).toBe(false);
+    const { result } = await run(ARGS({ rulings: { [K]: blocks('senior:x') }, rounds: { [K]: { architect: true } } }), { ...again, 'consult:': () => question });
+    expect(result).toMatchObject({ kind: 'question', answerKey: `consult:${K}` });
+  });
+
+  test('after two fixes that did not hold, only a look by the architect allows a third', async () => {
+    const rulings = Object.fromEntries([1, 2, 3].map((n) => [`slice s1:r${n}`, blocks('senior:x')]));
+    const thrice = { ...ok, 'review:senior:slice': (_c: Call, n: number) => (n < 3 ? found('x') : clean), 'consult:': () => ({ status: 'approve', summary: 'the cause is Y' }) };
+    expect((await run(ARGS({ rulings }), thrice)).result.kind).toBe('fixes-exhausted');
+    const { result, calls } = await run(ARGS({ rulings, rounds: { 'slice s1:r3': { architect: true } } }), thrice);
     expect(result.status).toBe('complete');
-    const r2 = 'review:paystack:slice s1:r2';
-    expect(promptOf(calls, `${r2}:prepare`)).toContain("'impl'");
-    expect(promptOf(calls, `${r2}:combine`)).toContain("'/repo/.conveyor/m1/reviews/slice-s1-r1.json' 'p'");
-    expect(promptOf(calls, `${r2}:find`)).toContain('paystack:p');
-    expect(promptOf(calls, `${L}:combine`)).not.toContain('reviews/');
+    expect(promptOf(calls, 'fix:slice s1:r3')).toContain('the cause is Y');
   });
 
-  test('an agent without a good file runs once more, then the review counts as missing', async () => {
-    const { labels, result } = await run(args(), { ...steps, [`${L}:combine`]: () => ({ ok: false, error: 'bad json' }) });
-    expect(labels.filter((l) => l.startsWith(`${L}:find`))).toEqual([`${L}:find`, `${L}:find:again`]);
-    expect(result).toMatchObject({ kind: 'reviewers-null', missing: ['paystack'] });
+  test('a full review after a fix asks every reviewer about the whole slice again', async () => {
+    const args = ARGS({ slices: [SLICE('s1', { risk: true })], rulings: { [K]: blocks('senior:x') }, rounds: { [K]: { full: true } } });
+    const { calls, labels } = await run(args, again);
+    expect(labels.filter((l) => l.endsWith('slice s1:r2'))).toEqual(['senior', 'test', 'security'].map((k) => `review:${k}:slice s1:r2`));
+    expect(promptOf(calls, 'review:test:slice s1:r2')).toMatch(/base0\.\.sha\d/);
+    expect(promptOf(calls, 'review:test:slice s1:r2')).toContain('Full depth');
+    const delta = await run({ ...args, rounds: {} }, again);
+    expect(delta.labels.filter((l) => l.endsWith('slice s1:r2'))).toEqual(['review:senior:slice s1:r2']);
   });
+});
 
-  test('findings lost on the way to the script count as a missing review', async () => {
-    const { result } = await run(args(), { ...steps, [`${L}:show`]: () => ({ ok: true, total: 2, raised: 2, findings: [row('p')] }) });
-    expect(result).toMatchObject({ kind: 'reviewers-null', missing: ['paystack'] });
-  });
-
-  test('an answer to the review re-runs its first step too', async () => {
-    const { calls } = await run(args({ answers: { [L]: ['environment fixed'] } }), steps);
-    expect(promptOf(calls, `${L}:prepare`)).toContain('environment fixed');
+describe('a reviewer of your own', () => {
+  test('runs under its name with its agent, beside the built-in ones', async () => {
+    const { calls } = await run(ARGS({ reviewers: ['test', { name: 'a11y', agent: 'my-plugin:a11y-reviewer' }] }), ok);
+    expect(calls.find((c) => c.label === 'review:a11y:slice s1:r1')!.opts.agentType).toBe('my-plugin:a11y-reviewer');
   });
 });
 
@@ -520,7 +512,9 @@ describe('invalid args', () => {
     ['an answer that is not a list', { answers: { 'implement:s1': 'x' } }, 'answers'],
     ['a ruling without an id', { rulings: { 'slice s1:r1': { x: { blocks: true } } } }, 'rulings'],
     ['a ruling without a decision', { rulings: { 'slice s1:r1': { x: { ruling: 'M1-R1' } } } }, 'rulings'],
-    ['paystack without its folders', { reviewers: ['paystack'] }, 'paystack'],
+    ['a reviewer without an agent', { reviewers: [{ name: 'a11y' }] }, 'reviewers must'],
+    ['a reviewer named like a built-in one', { reviewers: ['test', { name: 'test', agent: 'x' }] }, 'used twice'],
+    ['a reviewer named security', { reviewers: [{ name: 'security', agent: 'x' }] }, 'used twice'],
   ];
   for (const [name, over, problem] of cases) {
     test(`${name} is refused before anything runs`, async () => {

@@ -4,7 +4,7 @@
 //        bun conveyor.ts status <workspace> <transcript dir>
 //        bun conveyor.ts report <workspace> <transcript dir>
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 
 import { parseLines, readSteps, slicesOf, type Step } from './journal';
@@ -22,16 +22,22 @@ export interface Ruling {
   replaces: string[];
   findings: { round: string; id: string; blocks: boolean }[];
   answers: string[]; // labels of the calls it answers
+  architect: string[]; // rounds whose findings the architect looks at before the fix
+  full: string[]; // rounds after whose fix every reviewer judges the whole again
 }
 
 const HEADING = /^## (\S+) · (one-way|two-way) · (\S.*)$/;
-const FIELD = /^(Question|Ruling|Reason|Applies|Replaces|Blocks|Waits|Answers):\s*(.*)$/;
+const FIELD = /^(Question|Ruling|Reason|Applies|Replaces|Blocks|Waits|Answers|Architect|Full review):\s*(.*)$/;
 const list = (text: string) => text.split(',').map((x) => x.trim()).filter(Boolean);
 
 /** Reads rulings.md. Everything wrong with it is reported at once, so one edit can fix it. */
 export function parseRulings(text: string, sliceIds: string[]): { rulings: Ruling[]; problems: string[] } {
   const rulings: Ruling[] = [];
   const problems: string[] = [];
+  const isRound = (text: string) => {
+    const m = /^(?:slice (\S+)|milestone|run-check fixes \d+):r\d+$/.exec(text);
+    return !!m && (!m[1] || sliceIds.includes(m[1]));
+  };
   let r: Ruling | null = null;
   let open: 'question' | 'ruling' | 'reason' | null = null;
   for (const line of text.split('\n')) {
@@ -43,7 +49,7 @@ export function parseRulings(text: string, sliceIds: string[]): { rulings: Rulin
         problems.push(`not a ruling heading, expected "## <id> · one-way|two-way · <who decided>": ${line}`);
         continue;
       }
-      r = { id: h[1], door: h[2], by: h[3], question: '', ruling: '', reason: '', applies: [], replaces: [], findings: [], answers: [] };
+      r = { id: h[1], door: h[2], by: h[3], question: '', ruling: '', reason: '', applies: [], replaces: [], findings: [], answers: [], architect: [], full: [] };
       if (rulings.some((x) => x.id === h[1])) problems.push(`${h[1]} is used twice`);
       rulings.push(r);
       continue;
@@ -66,8 +72,14 @@ export function parseRulings(text: string, sliceIds: string[]): { rulings: Rulin
     else if (name === 'Answers') r.answers.push(value.trim());
     else {
       const at = value.indexOf(' · ');
+      const round = (at < 0 ? value : value.slice(0, at)).trim();
+      if (!isRound(round)) problems.push(`${r.id}: "${line}" names no round, such as "slice ${sliceIds[0]}:r1" or "milestone:r1"`);
+      if (name === 'Architect' || name === 'Full review') {
+        r[name === 'Architect' ? 'architect' : 'full'].push(round);
+        continue;
+      }
       if (at < 0) problems.push(`${r.id}: "${line}" needs "<scope>:r<round> · <finding id>"`);
-      else r.findings.push({ round: value.slice(0, at).trim(), id: value.slice(at + 3).trim(), blocks: name === 'Blocks' });
+      else r.findings.push({ round, id: value.slice(at + 3).trim(), blocks: name === 'Blocks' });
     }
   }
   for (const x of rulings) {
@@ -88,14 +100,17 @@ const inForce = (rulings: Ruling[]) => rulings.filter((r) => !rulings.some((x) =
 export function compile(rulings: Ruling[]) {
   const byRound: Record<string, Record<string, { blocks: boolean; ruling: string }>> = {};
   const answers: Record<string, string[]> = {};
+  const rounds: Record<string, { architect?: true; full?: true }> = {};
   for (const r of rulings) {
     for (const f of r.findings) (byRound[f.round] ??= {})[f.id] = { blocks: f.blocks, ruling: r.id };
+    for (const round of r.architect) (rounds[round] ??= {}).architect = true;
+    for (const round of r.full) (rounds[round] ??= {}).full = true;
     for (const label of r.answers) {
       if (rulings.some((x) => x.replaces.includes(r.id) && x.answers.includes(label))) continue;
       (answers[label] ??= []).push(`${r.id}: ${r.ruling} Reason: ${r.reason}`);
     }
   }
-  return { rulings: byRound, answers };
+  return { rulings: byRound, answers, rounds };
 }
 
 /** The rulings a slice's agents need: those in force that name the slice or name none. */
@@ -121,7 +136,7 @@ function load(ws: string) {
   const ids: string[] = (settings.slices ?? []).map((s: any) => s.id);
   const { rulings, problems } = parseRulings(read(join(ws, 'rulings.md')), ids);
   for (const id of ids) if (!/^[\w.-]+$/.test(id) || id === 'milestone') problems.push(`slice id "${id}" can't name a file`);
-  if (settings.rulings || settings.answers) problems.push('rulings and answers belong in rulings.md, not in settings.json');
+  if (settings.rulings || settings.answers || settings.rounds) problems.push('rulings, answers and rounds belong in rulings.md, not in settings.json');
   if (problems.length) throw new Error(problems.join('\n'));
   return { settings, rulings };
 }
@@ -143,7 +158,6 @@ export function prepare(ws: string): string {
     writeFileSync(join(ws, 'about', `${s.id}.md`), text);
   }
   writeFileSync(join(ws, 'about', 'milestone.md'), read(join(ws, 'plan.md')).trimEnd() + '\n\n' + rulingLines(rulings));
-  if ((settings.reviewers ?? []).includes('paystack')) copyFileSync(join(SKILL, 'scripts', 'paystack.py'), join(ws, 'paystack.py'));
   writeFileSync(script, next);
   return `ready: ${script}`;
 }
@@ -160,7 +174,7 @@ export interface Finding {
 export function findingsOf(steps: Step[]): Finding[] {
   const out: Finding[] = [];
   for (const step of steps) {
-    const m = /^review:(\w+):(.+:r\d+)$/.exec(step.label) ?? /^review:(paystack):(.+:r\d+):show(?::again)?$/.exec(step.label);
+    const m = /^review:(\w+):(.+:r\d+)$/.exec(step.label);
     if (!m) continue;
     const used: string[] = [];
     for (const f of step.result?.findings ?? []) {
@@ -241,7 +255,7 @@ export function report(ws: string, dir: string): string {
   }
   const line = (r: Ruling) => `- ${r.id}, ${r.door}: ${r.question ? r.question + ' ' : ''}${r.ruling} Reason: ${r.reason}`;
   const current = inForce(rulings);
-  out.push(...section("Dhruv's rulings", current.filter((r) => !/orchestrator/i.test(r.by)).map(line)));
+  out.push(...section("The user's rulings", current.filter((r) => !/orchestrator/i.test(r.by)).map(line)));
   out.push(...section("The orchestrator's rulings", current.filter((r) => /orchestrator/i.test(r.by)).map(line)));
   const found = (f: (typeof findings)[number]) => `- [${f.severity}] ${f.file}: ${f.summary} (${f.id}, ${f.round}, ${f.ruled?.ruling ?? 'NO RULING'})`;
   out.push(...section('Findings that blocked', findings.filter((f) => f.ruled?.blocks).map(found)));

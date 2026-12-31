@@ -17,23 +17,25 @@ const WS = settings.workspace                     // absolute path to .conveyor/
 const SLICES = settings.slices                    // [{ id, title?, planExcerpt, commits, expectations: [{ id, text }], draft?, risk? }]
 const CHECK = settings.checkCommand               // commit tier; the pre-commit hook runs it
 const RUN_CHECK = settings.runCheck || null       // optional run tier, on the final head
-const REVIEWERS = settings.reviewers || []        // subset of ['senior', 'paystack', 'test']
-const PAYSTACK = settings.paystack || {}          // { repo, skill, safety? }, for the paystack reviewer
+const REVIEWERS = settings.reviewers || []        // 'senior', 'test', or { name, agent } for one of your own
 const ANSWERS = settings.answers || {}            // { <label of the asking call>: [answer, ...] }
 const RULINGS = settings.rulings || {}            // { '<scope>:r<round>': { <finding id>: { blocks, ruling } } }
+const ROUNDS = settings.rounds || {}              // { '<scope>:r<round>': { architect?, full? } }, what a ruling asks for besides a fix
 const STANDARDS = settings.standards || ''        // short orchestrator-specific notes only
 const DRAFTS = 2, FIXES = 2                   // past these, the plan or the approach is wrong, and the orchestrator decides
 let head = settings.baseSha                       // commit ranges start here
 
 const TYPE = { senior: 'essentials:senior-engineer-reviewer', test: 'essentials:test-reviewer' }
+const reviewers = REVIEWERS.map(r => typeof r === 'string' ? { name: r, agent: TYPE[r] } : r)
+const AGENT = Object.fromEntries(reviewers.map(r => [r.name, r.agent]))
 const isMap = x => !!x && typeof x === 'object' && !Array.isArray(x)
 
 const invalid = []
 if (!WS || !CHECK || !head || !Array.isArray(SLICES)) invalid.push('workspace, checkCommand, baseSha and slices are required')
 if (!REVIEWERS.length) invalid.push('reviewers must name at least one reviewer, or commits go unreviewed')
-if (REVIEWERS.some(r => r !== 'paystack' && !TYPE[r])) invalid.push('reviewers must be a subset of senior, paystack, test')
+if (reviewers.some(r => !r.agent || !/^\w+$/.test(r.name))) invalid.push('reviewers must be senior, test, or { name, agent } with a one-word name')
+if (new Set([...reviewers.map(r => r.name), 'security']).size <= reviewers.length) invalid.push('a reviewer name is used twice; security is taken')
 if (Array.isArray(SLICES) && SLICES.some(s => !/^[\w.-]+$/.test(s.id) || s.id === 'milestone')) invalid.push('slice ids are letters, digits, dots, dashes and underscores, and not "milestone"')
-if (REVIEWERS.includes('paystack') && !(PAYSTACK.repo && PAYSTACK.skill)) invalid.push('paystack needs repo, where the slices are built, and skill, the folder of the review skill')
 const expectationIds = []
 for (const slice of Array.isArray(SLICES) ? SLICES : []) {
   const wanted = Array.isArray(slice.expectations) ? slice.expectations : []
@@ -159,54 +161,6 @@ async function work(role, label, body, opts, extra) {
   return { r }
 }
 
-// ---- the paystack review skill as a reviewer ----
-// A workflow agent can't start agents, so the skill's steps run from here: prepare, find, check, show. The two agents
-// get the skill's own prompts, and paystack.py does the file work. An agent that ends without a good file is started
-// once more, as the skill says.
-const STEP = {
-  type: 'object', required: ['ok'],
-  properties: {
-    ok: { type: 'boolean' }, error: { type: 'string' },
-    checkout: { type: 'string' }, scratch: { type: 'string' }, base: { type: 'string' }, head: { type: 'string' }, about: { type: 'string' },
-    candidates: { type: 'number' }, total: { type: 'number' }, raised: { type: 'number' },
-    findings: { type: 'array', items: { type: 'object', required: ['id', 'file', 'severity', 'summary'],
-      properties: { id: { type: 'string' }, file: { type: 'string' }, severity: { type: 'string' }, summary: { type: 'string' } } } },
-  },
-}
-const WROTE = { type: 'object', required: ['file'], properties: { file: { type: 'string' }, note: { type: 'string' } } }
-const recordOf = (scope, round) => WS + '/reviews/' + scope.replace(/\W+/g, '-') + '-r' + round + '.json'
-
-// blockers: the ids of this reviewer's findings that the last fix was for; the verifier says of each whether it is gone.
-async function paystackReview({ scope, base, round, blockers, context, label, P }) {
-  const step = (name, words) => agent(
-    'Run exactly this command and change nothing: python3 -I ' + [WS + '/paystack.py', ...words].map(shellQuote).join(' ') +
-    '\nIt works only on files of this review in a temporary folder and the workspace. It prints one line of JSON. Return its fields exactly as printed.' + answered(label),
-    { label: label + ':' + name, model: 'haiku', schema: STEP, phase: P })
-  const ready = await step('prepare', ['start', PAYSTACK.skill, PAYSTACK.repo, base, WS + '/' + about])
-  if (!ready || !ready.ok) { say('paystack review not prepared: ' + (ready && ready.error)); return null }
-  const lines = '\ninstructions: ' + PAYSTACK.skill + '/references' +
-    ['checkout', 'scratch', 'base', 'head', 'about'].map(k => '\n' + k + ': ' + ready[k]).join('') +
-    '\n\n' + (PAYSTACK.safety ? PAYSTACK.safety + '\n\n' : '') + context + answered(label)
-  const ask = (name, agentType, first) => agent(first + lines, { label: label + ':' + name, agentType, schema: WROTE, phase: P })
-
-  let combined = null, shown = null
-  for (const again of ['', ':again']) {
-    await ask('find' + again, 'paystack-reviewer', 'Review this change and report your findings. Write over any findings.json already there.')
-    combined = await step('combine' + again, ['combine', ready.scratch, ...(blockers.length ? [recordOf(scope, round - 1), ...blockers] : [])])
-    if (combined && combined.ok) break
-  }
-  if (!combined || !combined.ok) return null
-  for (const again of ['', ':again']) {
-    if (combined.candidates) await ask('check' + again, 'paystack-verifier', 'Check these candidate findings against the code and decide for each whether it holds.')
-    shown = await step('show' + again, ['collect', PAYSTACK.skill, ready.scratch, recordOf(scope, round)])
-    if (shown && shown.ok) break
-  }
-  const findings = (shown && shown.findings) || []
-  if (!shown || !shown.ok || findings.length !== shown.total) return null
-  say('paystack review: ' + shown.raised + ' checked, ' + findings.length + ' held')
-  return { findings: findings.map(f => ({ ...f, evidence: recordOf(scope, round) + ', id ' + f.id })) }
-}
-
 // ---- review, rulings and fixes: shared by slices, the milestone and run-check fixes ----
 // Each finding is named <reviewer>:<id>, so two reviewers' findings stay apart and one ruling covers one finding.
 function named(k, findings) {
@@ -224,30 +178,27 @@ const replaceApproach = n => n < FIXES ? '' :
 // known: findings already ruled on elsewhere.
 async function reviewLoop({ scope, base, risk, P, expectations, proof, known }) {
   const ledger = []         // every finding of this scope with its ruling
-  let asked = REVIEWERS.concat(risk ? ['security'] : [])
-  let blockers = [], fixBase = null, fixProof = []
+  const everyone = reviewers.map(r => r.name).concat(risk ? ['security'] : [])
+  let asked = everyone
+  let blockers = [], fixBase = null, fixProof = [], full = true
   for (let round = 1; ; round++) {
-    say((round === 1 ? 'review' : 'confirm') + ' r' + round + ' (' + asked.join(', ') + ')')
-    const from = round === 1 ? base : fixBase
-    const range = from + '..' + head
+    say((full ? 'review' : 'confirm') + ' r' + round + ' (' + asked.join(', ') + ')')
+    const range = (full ? base : fixBase) + '..' + head
     const ruled = known.concat(ledger)
     const context = 'Expectations: ' + JSON.stringify(expectations) +
       (ruled.length ? '\nFindings already ruled on (rulings.md in the workspace has each ruling): ' + JSON.stringify(ruled) +
         '\nReport one of these again, with the same id, only when its fix does not hold or you have evidence the ruling did not have.' : '')
-    const task = round === 1
-      ? 'First review, full depth: judge ' + scope + ' (commit range ' + range + ') against the whole repo and the expectations. Report every problem you find, in this one pass.' +
-        '\nProof the builder gave: ' + JSON.stringify(proof)
+    const task = full
+      ? 'Full depth: judge ' + scope + ' (commit range ' + range + ') against the whole repo and the expectations. Report every problem you find, in this one pass.' +
+        '\nProof given: ' + JSON.stringify(proof.concat(fixProof))
       : 'Confirm round on ' + scope + ': judge only the fix commits, ' + range + '. Say whether each finding that blocks is gone, and report what the fix broke.' +
         '\nProof the fixer gave: ' + JSON.stringify(fixProof)
     const reviews = (await parallel(asked.map(k => async () => {
       const label = 'review:' + k + ':' + scope + ':r' + round
-      const mine = blockers.map(f => f.id).filter(id => id.startsWith(k + ':')).map(id => id.slice(k.length + 1))
-      const v = k === 'paystack'
-        ? await paystackReview({ scope, base: from, round, blockers: mine, context: task + '\n' + context, label, P })
-        : await agent(prompt(
-          (k === 'security' ? 'Invoke the security-audit skill in focused-review mode on commit range ' + range + '. Do not spawn agents. Return its results as findings.\n' : '') +
-          task + '\n' + context + '\nHook log from the last commit: ' + (lastHookLog || '(missing: run the commit tier yourself)'), label),
-          { label, schema: FINDINGS, phase: P, ...(TYPE[k] ? { agentType: TYPE[k] } : {}) })
+      const v = await agent(prompt(
+        (k === 'security' ? 'Invoke the security-audit skill in focused-review mode on commit range ' + range + '. Do not spawn agents. Return its results as findings.\n' : '') +
+        task + '\n' + context + '\nHook log from the last commit: ' + (lastHookLog || '(missing: run the commit tier yourself)'), label),
+        { label, schema: FINDINGS, phase: P, ...(AGENT[k] ? { agentType: AGENT[k] } : {}) })
       return v && { k, v }
     }))).filter(Boolean)
     // A reviewer without a result is an exception: its silence is neither approval nor rejection.
@@ -269,18 +220,30 @@ async function reviewLoop({ scope, base, risk, P, expectations, proof, known }) 
       say('approved in ' + round + ' round(s)')
       return { rounds: round, ledger, open: ledger.filter(f => !f.blocks) }
     }
-    if (round > FIXES) return { exception: exit('fixes-exhausted', { scope, findings: blockers }) }
+    const { architect, full: again } = ROUNDS[rulingsKey] || {}
+    if (round > FIXES && !architect) return { exception: exit('fixes-exhausted', { scope, findings: blockers }) }
 
+    // The same trouble coming back can mean that the design is wrong, which the fixer can't see from one finding.
+    let advice = ''
+    if (architect) {
+      say('asking the architect about ' + blockers.length + ' finding(s) from r' + round)
+      const consult = await work('architect', 'consult:' + scope + ':r' + round,
+        'Consult mode. Look at these findings on ' + scope + ' (commit range ' + base + '..' + head + ') together and settle what to do about them: ' + JSON.stringify(blockers) + '\n' + context,
+        { agentType: 'essentials:architect', schema: DESIGN, phase: P }, { scope })
+      if (consult.exception) return consult
+      advice = '\nThe architect looked at these findings together. Follow its direction, also where it changes the design: ' + (consult.r.direction || consult.r.summary)
+    }
     fixBase = head
     const label = 'fix:' + scope + ':r' + round
     say('fixing ' + blockers.length + ' finding(s) from r' + round + ': ' + blockers.map(f => f.id).join(', '))
     const fix = await work('fixer', label,
-      'Fix exactly these findings on ' + scope + ' (commit range ' + base + '..' + head + '):\n' + JSON.stringify(blockers) + replaceApproach(round),
+      'Fix exactly these findings on ' + scope + ' (commit range ' + base + '..' + head + '):\n' + JSON.stringify(blockers) + replaceApproach(round) + advice,
       { agentType: 'essentials:fixer', schema: COMMITS, phase: P }, { scope })
     if (fix.exception) return fix
     if (head === fixBase) return { exception: exit('fixer-blocked', { scope, answerKey: label, summary: 'committed nothing: ' + fix.r.summary }) }
     fixProof = fix.r.proof || []
-    asked = asked.filter(k => blockers.some(f => f.id.startsWith(k + ':')))
+    full = !!again
+    asked = full ? everyone : everyone.filter(k => blockers.some(f => f.id.startsWith(k + ':')))
   }
 }
 

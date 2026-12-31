@@ -4,7 +4,7 @@ The script is `../workflow.js`. SKILL.md says how to copy, launch and resume it.
 
 ## settings.json
 
-`conveyor.ts prepare` adds `workspace`, `rulings` and `answers` and writes it all into the settings block of the copy.
+`conveyor.ts prepare` adds `workspace`, `rulings`, `answers` and `rounds` and writes it all into the settings block of the copy.
 
 | Field | Meaning |
 |---|---|
@@ -13,13 +13,13 @@ The script is `../workflow.js`. SKILL.md says how to copy, launch and resume it.
 | `slices` | `[{ id, title?, planExcerpt, commits: [{ files, message }], expectations: [{ id, text }], draft?, risk? }]`, in order. Each needs at least one expectation, and expectation ids are unique in the milestone. `draft: false` skips the draft and its design review. `risk: true` adds security-audit to its review. `title` names the slice's phase group, which is part of every agent call, so never change it before a resume. An id names a file, so it has only letters, digits, dots, dashes and underscores. |
 | `checkCommand` | The commit tier, the repo CLAUDE.md `Check:` line. The pre-commit hook runs it; the script never does. |
 | `runCheck` | Optional. The run tier, the `Run check:` line. Runs as `rtk proxy sh -c '<runCheck>'`, so a compound command runs whole. |
-| `reviewers` | Non-empty subset of `['senior', 'paystack', 'test']`. |
-| `paystack` | With the `paystack` reviewer: `{ repo, skill, safety? }`. `repo` is the worktree the slices are built in, `skill` the folder of the paystack-review skill, and `safety` the rules for commands on this machine, since its agents don't read context.md. Needs the skill's two agents installed. |
+| `reviewers` | At least one of `'senior'`, `'test'`, or a reviewer of your own as `{ name, agent }`: a one-word name and the agent type to run. It gets the same prompt, and returns findings in the same form. |
 | `standards` | Optional, short orchestrator-specific notes. The agent definitions hold the standards. |
 
 From `rulings.md`, a run gets:
 - `rulings`: `{ '<scope>:r<round>': { '<finding id>': { blocks, ruling } } }`, from `Blocks` and `Waits` lines such as `slice s1:r1 · senior:x` or `milestone:r2 · test:y`. A round needs one for each finding it returned.
-- `answers`: `{ '<agent label>': [answer, ...] }`, from `Answers` lines such as `design:s2:d1`, `fix:slice s1:r2` or `review:senior:slice s1:r2`. Appended at the end of that one prompt. For the Paystack review the label is `review:paystack:<scope>:r<round>`.
+- `answers`: `{ '<agent label>': [answer, ...] }`, from `Answers` lines such as `design:s2:d1`, `fix:slice s1:r2` or `review:senior:slice s1:r2`. Appended at the end of that one prompt.
+- `rounds`: `{ '<scope>:r<round>': { architect?, full? } }`, from `Architect` and `Full review` lines.
 - `about/<slice id>.md` and `about/milestone.md`: the rulings in force. Every prompt names the file, so a new ruling changes no prompt.
 
 ## Flow
@@ -31,7 +31,9 @@ Per slice:
 4. **Simplify** (`simplify:slice <id>`): a default subagent runs the simplify skill and commits its edits.
 5. **Review** (`review:<reviewer>:slice <id>:r1`): all reviewers, in parallel, on the whole slice. Finding ids come back as `<reviewer>:<id>`.
 6. **Rulings**: with findings, the run returns `needs-rulings`. Without, it goes on.
-7. **Fix and confirm** (`fix:slice <id>:r1`, then `review:…:r2`): `essentials:fixer` gets what blocks. The reviewers whose findings blocked then judge the fix commits only, with every earlier finding and ruling in view. What they report needs rulings again. There are at most two fixes, and the second is told to replace the approach.
+7. **Fix and confirm** (`fix:slice <id>:r1`, then `review:…:r2`): `essentials:fixer` gets what blocks. The reviewers whose findings blocked then judge the fix commits only, with every earlier finding and ruling in view. What they report needs rulings again. There are at most two fixes, and the second is told to replace the approach. A ruling can change this for a round:
+   - `Architect` (`consult:slice <id>:r1`): `essentials:architect` looks at what blocks before the fix, and the fixer gets its direction. With it, a third or later fix is allowed.
+   - `Full review`: after the fix, every reviewer judges the whole slice again.
 
 At milestone end:
 1. **Review** of all commits (`review:<reviewer>:milestone:r1`), in the same loop, with every finding already ruled on in view.
@@ -50,8 +52,8 @@ Prompts keep what is stable first and what changes last: the workspace, the task
 | `question` | An agent needs an answer before it goes on. | A ruling that `Answers` the `answerKey`. |
 | `needs-rulings` | `findings` of one round. `missing` lists those without a ruling, `unknown` rulings on ids the round did not return. | A `Blocks` or `Waits` line for each, with the `rulingsKey`. |
 | `design-unsettled` | The architect turned down the second draft; `direction` is what it wants. | Answer `answerKey` with the design you ruled for. |
-| `unproven-expectations` | Still without proof after being sent back; `expectations` lists them. | Answer `answerKey` with a way to prove them. Going on without proof is Dhruv's decision: answer with that ruling, for the builder to cite as the proof. |
-| `fixes-exhausted` | Two fixes did not settle it. `findings`, or `tail` for the run check. | Answer the last fixer by label, with a different approach. For a finding that no longer blocks, write a new ruling with a `Waits` line. After fixing the environment, answer the last run check. |
+| `unproven-expectations` | Still without proof after being sent back; `expectations` lists them. | Answer `answerKey` with a way to prove them. Going on without proof is the user's decision: answer with that ruling, for the builder to cite as the proof. |
+| `fixes-exhausted` | Two fixes did not settle it. `findings`, or `tail` for the run check. | A ruling with `Architect` for that round allows another fix, after a look at the design. Or answer the last fixer by label, with a different approach. For a finding that no longer blocks, write a new ruling with a `Waits` line. After fixing the environment, answer the last run check. |
 | `implementer-blocked`, `fixer-blocked`, `simplify-blocked`, `architect-blocked` | 3 failed attempts, a missing hook, a dirty tree after a commit, or a fixer that committed nothing. Commits made past `head` stay; a re-run starts from `git log`. | Answer `answerKey`. After fixing the environment, record it in Environment facts AND answer `environment fixed: <what>`, or the blocked result replays from cache. |
 | `implementer-null`, `architect-null`, `fixer-null`, `simplify-null`, `reviewers-null`, `run-check-null` | The agent died or was refused; `reviewers-null` lists the `missing` reviewers. Check the run's errors. | Fix the cause, then resume. If the null replays from cache, answer that call's label. |
 

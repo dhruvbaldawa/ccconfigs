@@ -45,9 +45,9 @@ const problemsOf = (...texts: string[]) => parseRulings(texts.join('\n'), ['s1',
 describe('rulings.md', () => {
   test('every field is read, and a text can go on over several lines', () => {
     const [r] = parsed('# Rulings\n\nWords before the first one are left alone.\n',
-      '## R1 · one-way · Dhruv\nQuestion: Which?\nRuling: This\n  and that.\nReason: Expect failure.\nApplies: slice s1, s2\nBlocks: slice s1:r1 · senior:a, b · c\nAnswers: design:s1:d1\n');
+      '## R1 · one-way · user\nQuestion: Which?\nRuling: This\n  and that.\nReason: Expect failure.\nApplies: slice s1, s2\nBlocks: slice s1:r1 · senior:a, b · c\nAnswers: design:s1:d1\n');
     expect(r).toEqual({
-      id: 'R1', door: 'one-way', by: 'Dhruv', question: 'Which?', ruling: 'This and that.', reason: 'Expect failure.', applies: ['s1', 's2'], replaces: [],
+      id: 'R1', door: 'one-way', by: 'user', question: 'Which?', ruling: 'This and that.', reason: 'Expect failure.', applies: ['s1', 's2'], replaces: [], architect: [], full: [],
       findings: [{ round: 'slice s1:r1', id: 'senior:a, b · c', blocks: true }], answers: ['design:s1:d1'],
     });
   });
@@ -66,6 +66,18 @@ describe('rulings.md', () => {
       ruling('R2', ['Replaces: R1', 'Blocks: slice s1:r1 · senior:b', 'Answers: implement:s1'])));
     expect(got.rulings).toEqual({ 'slice s1:r1': { 'senior:a': { blocks: false, ruling: 'R1' }, 'senior:b': { blocks: true, ruling: 'R2' } } });
     expect(got.answers).toEqual({ 'design:s1:d1': ['R1: do R1. Reason: because.'], 'implement:s1': ['R2: do R2. Reason: because.'] });
+  });
+});
+
+describe('what a ruling asks for besides a fix', () => {
+  test('the architect and a full review are asked for by round', () => {
+    const rulings = parsed(ruling('R1', ['Blocks: slice s1:r1 · senior:a', 'Architect: slice s1:r1', 'Full review: slice s1:r1']), ruling('R2', ['Architect: milestone:r2']));
+    expect(compile(rulings).rounds).toEqual({ 'slice s1:r1': { architect: true, full: true }, 'milestone:r2': { architect: true } });
+  });
+
+  test('a round that cannot exist is a problem, in every field that names one', () => {
+    for (const line of ['Architect: slice s1', 'Full review: s1:r1', 'Architect: slice s9:r1', 'Blocks: s1:r1 · senior:a'])
+      expect(problemsOf(ruling('R1', [line]))).toContain('names no round');
   });
 });
 
@@ -140,7 +152,7 @@ describe('the journal', () => {
   });
 
   test('a slice is done when the next slice or the milestone review starts', () => {
-    const first = [started('draft:s1:d1'), started('implement:s1'), result('implement:s1', { shas: ['a', 'b'] }), started('review:test:slice s1:r1'), started('fix:slice s1:r1'), result('fix:slice s1:r1', { shas: ['c'] })];
+    const first = [started('draft:s1:d1'), started('implement:s1'), result('implement:s1', { shas: ['a', 'b'] }), started('review:test:slice s1:r1'), started('consult:slice s1:r1'), started('fix:slice s1:r1'), result('fix:slice s1:r1', { shas: ['c'] })];
     expect(slicesOf(stepsOf(first, ['s1', 's2']))).toEqual([{ id: 's1', shas: ['a', 'b', 'c'], done: false }]);
     expect(slicesOf(stepsOf([...first, started('draft:s2:d1')], ['s1', 's2'])).map((s) => s.done)).toEqual([true, false]);
     expect(slicesOf(stepsOf([...first, started('review:senior:milestone:r1')], ['s1', 's2'])).map((s) => s.done)).toEqual([true]);
@@ -189,7 +201,7 @@ describe('a run from start to report', () => {
     // The ids must be the ones the workflow asks about, a repeated one included.
     expect(lines.map((l) => l.split(' · ')[1])).toEqual(stopped.missing);
 
-    writeFileSync(join(ws, 'rulings.md'), [ruling('R1', [lines[0].replace('Waits', 'Blocks')]), ruling('R2', lines.slice(1)), ruling('R3', [], 'one-way', 'Dhruv')].join('\n'));
+    writeFileSync(join(ws, 'rulings.md'), [ruling('R1', [lines[0].replace('Waits', 'Blocks')]), ruling('R2', lines.slice(1)), ruling('R3', [], 'one-way', 'user')].join('\n'));
     prepare(ws);
     const done = await runPrepared(ws, dir, answer);
     expect(done.status).toBe('complete');
@@ -201,8 +213,8 @@ describe('a run from start to report', () => {
     const part = (title: string) => text.split(`## ${title}`)[1].split('\n## ')[0];
     expect(part('Slice s1')).toContain('Commits: sha-implement:s1, sha-fix:slice s1:r1. Review rounds: 2.');
     expect(part('Slice s1')).toContain('- s1-E1: s1 works. Proof: broke s1');
-    expect(part("Dhruv's rulings")).toContain('R3');
-    expect(part("Dhruv's rulings")).not.toContain('R1');
+    expect(part("The user's rulings")).toContain('R3');
+    expect(part("The user's rulings")).not.toContain('R1');
     expect(part("The orchestrator's rulings")).toContain('R1');
     expect(part('Findings that blocked')).toContain('senior:a, slice s1:r1, R1');
     expect(part('Clean-up list')).toContain('senior:a-2, slice s1:r1, R2');
@@ -225,10 +237,5 @@ describe('a run from start to report', () => {
     writeFileSync(join(dir, 'journal.jsonl'), [started('implement:s1'), result('implement:s1', blank)].map((x) => JSON.stringify(x)).join('\n'));
     report(ws, dir);
     expect(readFileSync(join(ws, 'report-draft.md'), 'utf8')).toContain('- s1-E1: s1 works. Proof: NONE');
-  });
-
-  test("the Paystack review's findings come from its last step", () => {
-    const steps = stepsOf([started('review:paystack:slice s1:r1:combine'), result('review:paystack:slice s1:r1:combine', { ok: true }), started('review:paystack:slice s1:r1:show'), result('review:paystack:slice s1:r1:show', { ok: true, findings: [finding('x')] })], ['s1']);
-    expect(findingsOf(steps).map((f) => [f.round, f.id])).toEqual([['slice s1:r1', 'paystack:x']]);
   });
 });

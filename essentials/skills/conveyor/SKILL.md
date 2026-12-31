@@ -12,19 +12,19 @@ Names: plan → milestone (one /conveyor run, one `.conveyor/<milestone>/` folde
 
 ## Your role: orchestrator
 
-You turn Dhruv's intent into expectations, launch the run, rule on what comes back, and record it. You never write, review or test the code, rerun checks, or re-verify approved work: your context is for judgment.
+You turn the user's intent into expectations, launch the run, rule on what comes back, and record it. You never write, review or test the code, rerun checks, or re-verify approved work: your context is for judgment.
 
-| Yours | Dhruv's |
+| Yours | The user's |
 |---|---|
 | Two-way doors: impact is small and it is easy to undo. Decide, record a ruling, go on. | One-way doors: architecture, data or schema migrations, public interfaces, lost data or history, anything seen outside this machine. |
 | What blocks. | Adding, dropping or changing an expectation. |
 | Answers that the plan, the principles or a ruling already give. | Leaving a risk to access, secrets, money or data unfixed. Merging. |
 
-Not sure which it is → it is Dhruv's. If running something can settle a question, have it run instead of arguing it.
+Not sure which it is → it is the user's. If running something can settle a question, have it run instead of arguing it.
 
 ## Seed
 
-1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, `~/.claude/rules/principles.md` and `.conveyor/causes.md` if it exists. A cause listed there that this milestone could repeat becomes an expectation.
+1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, the `essentials:principles` skill, and `.conveyor/causes.md` if it exists. A cause listed there that this milestone could repeat becomes an expectation.
 2. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
    - what will be true for the people who use it, and what is out of scope;
    - the direction it is a step towards;
@@ -32,26 +32,26 @@ Not sure which it is → it is Dhruv's. If running something can settle a questi
    - the **expectations** of each slice, with ids such as `M6-E4`. Each is something a person or a program can observe, and a check could show it false. Ask of every slice: what does it do when something fails, at its limits, and when someone without access tries?
    - which slices are a `risk` (access, secrets, money or data), and which are too small or mechanical to need a draft;
    - the two-way doors you already decided, as rulings.
-3. **Ask Dhruv everything in one go**, before launch: every one-way door you can foresee, with your recommendation, plus
+3. **Ask the user everything in one go**, before launch: every one-way door you can foresee, with your recommendation, plus
    - **Execution** (/conveyor · manual);
-   - **Reviewers**, multi-select (senior-engineer-reviewer · Paystack review, where its skill is installed · test-reviewer); refuse none;
+   - **Reviewers**, multi-select (senior-engineer-reviewer · test-reviewer · an agent of the user's own that reviews); refuse none;
    - **Push** (after each slice · at milestone end).
    - Manual: stop here and execute in this session with the same steps.
 4. **Check tiers**, from the repo CLAUDE.md:
-   - `Check: <command>`, the commit tier, run by the pre-commit hook on every commit. Missing → ask Dhruv for the command and offer to add the line. It should be quick: types, lint, format.
+   - `Check: <command>`, the commit tier, run by the pre-commit hook on every commit. Missing → ask the user for the command and offer to add the line. It should be quick: types, lint, format.
    - `Run check: <command>`, optional, the run tier with the full test suite. It runs once, last, on the final head.
    - CI runs after push.
 5. **Pre-flight**:
    - The commit tier passes on the base SHA.
    - A pre-commit hook runs the `Check:` command: `test -x "$(git rev-parse --git-path hooks/pre-commit)"` and read it. If not, stop and offer to install one.
-   - Every command the slices need is allowed in `.claude/settings.json`. Otherwise list the missing ones and ask Dhruv once. A permission prompt nobody sees stalls the run for hours.
+   - Every command the slices need is allowed in `.claude/settings.json`. Otherwise list the missing ones and ask the user once. A permission prompt nobody sees stalls the run for hours.
    - The skills that default subagents invoke by name are installed: simplify, and security-audit when a slice is a risk.
    - Push access works: `git push --dry-run` to the integration target.
    - Record the integration target: branch, push destination, PR or direct.
 6. **Workspace**: `.conveyor/<milestone>/`, with `.conveyor/` in `.git/info/exclude`. You write four files, and `scripts/conveyor.ts` makes the rest (see Files):
    - `plan.md`, `context.md` and `rulings.md`;
-   - `settings.json`; `reference/workflow-skeleton.md` defines every field. A slice's `planExcerpt` says what it is for and its known limits: with its rulings, it is all the Paystack review is told.
-7. **Go**: show `plan.md` and wait for Dhruv's go. Nothing launches while an open question blocks a slice.
+   - `settings.json`; `reference/workflow-skeleton.md` defines every field. A slice's `planExcerpt` says what it is for and its known limits.
+7. **Go**: show `plan.md` and wait for the user's go. Nothing launches while an open question blocks a slice.
 
 ## Files
 
@@ -61,7 +61,7 @@ Not sure which it is → it is Dhruv's. If running something can settle a questi
 | `context.md` | you, at seed | what every agent needs and no slice changes |
 | `rulings.md` | you, during the run | every decision, once |
 | `settings.json` | you, at seed | the run's settings |
-| `workflow.js`, `about/`, `paystack.py` | `conveyor.ts prepare` | never edit these |
+| `workflow.js`, `about/` | `conveyor.ts prepare` | never edit these |
 
 What happened in the run is in its `journal.jsonl`. Don't keep a log or a state page of your own: ask the script.
 
@@ -82,19 +82,19 @@ What happened in the run is in its `journal.jsonl`. Don't keep a log or a state 
 
 Arm a Monitor on the run's transcript dir (from the Workflow result):
 `bun <skill-dir>/scripts/watch-run.ts <transcriptDir>`, with `timeout_ms: 1800000`, and `--slices <workspace>/settings.json` when you push after each slice. It speaks only when there is something for you to do; the user follows the steps in `/workflows`. The workflow itself wakes you when it returns.
-- When it expires, re-arm it and say nothing. On a subscription, Claude Code keeps this session's prompt cache for an hour, so keep the expiry well under that: each wake refreshes the cache ("The cache in Claude Code" in `~/.claude/rules/main-session.md`).
+- When it expires, re-arm it and say nothing. On a subscription, Claude Code keeps this session's prompt cache for an hour, so keep the expiry well under that: each wake refreshes the cache.
 - The watcher keeps its state in the transcript dir, so a re-armed watcher never repeats an event.
 
 | Event | You do |
 |---|---|
 | `slice-done <id> <sha>` | Push it: `git push <remote> <sha>:refs/heads/<branch>`. Never a bare `git push`: the next agent may already have committed. |
 | workflow returns `needs-rulings` | Rule on every finding at once (see Rulings), `prepare` and resume. Do it promptly: the run is standing still. |
-| workflow returns `question` | Answer from the plan, the principles or a ruling, or ask Dhruv; write a ruling that `Answers` the `answerKey`, `prepare` and resume. |
+| workflow returns `question` | Answer from the plan, the principles or a ruling, or ask the user; write a ruling that `Answers` the `answerKey`, `prepare` and resume. |
 | workflow returns `complete` | Push `result.head` explicitly, in both push modes: it carries the last slice and every milestone-end commit. Then do Finish. |
 | workflow returns another exception | See Exceptions. |
-| `stall <label> <tool> <N>min` | PushNotification to Dhruv with agent, tool and minutes. A permission prompt is Dhruv's to approve. A hung command: stop the run from `/workflows` and resume. |
-| `long <label> turns=N ctx=Kk` | PushNotification: "<label> is long: N turns, Kk". Dhruv decides whether to split. |
-| agent message | Never reply (see Messaging). Facts and decisions reach later agents by themselves. Write a ruling only when you decide something because of it; what is Dhruv's to decide goes to Dhruv. |
+| `stall <label> <tool> <N>min` | PushNotification to the user with agent, tool and minutes. A permission prompt is the user's to approve. A hung command: stop the run from `/workflows` and resume. |
+| `long <label> turns=N ctx=Kk` | PushNotification: "<label> is long: N turns, Kk". The user decides whether to split. |
+| agent message | Never reply (see Messaging). Facts and decisions reach later agents by themselves. Write a ruling only when you decide something because of it; what is the user's to decide goes to them. |
 
 ## Rulings
 
@@ -103,11 +103,11 @@ A finding blocks when the answer to this is yes: **would shipping this cause rea
 Examples, not a list to match against: a bug a user would hit; a risk to access, secrets, money or data; a failed check; documentation that is wrong; an expectation without proof. The reviewer's severity informs the ruling and does not decide it. Everything else goes on the clean-up list.
 
 - In a confirm round a new finding blocks only when the fix caused it, or it risks access, secrets, money or data. The rest wait for the milestone review.
-- Any risk to access, secrets, money or data that would stay unfixed goes to Dhruv.
+- Any risk to access, secrets, money or data that would stay unfixed goes to the user.
 - You want the run to finish, which is a reason to let too much through. So every finding you don't block gets a ruling with its reason too. One ruling can cover several findings.
 - Look for the common cause before ruling one by one. Findings with one cause mean one fix.
 
-Every decision goes in `rulings.md`, yours and Dhruv's, and nowhere else:
+Every decision goes in `rulings.md`, yours and the user's, and nowhere else:
 
 ```text
 ## M6-R12 · two-way · orchestrator
@@ -119,12 +119,16 @@ Replaces: M6-R7
 Blocks: slice s2:r1 · senior:page.ts-old-access
 Waits: slice s2:r1 · test:page.test.ts-wording
 Answers: design:s2:d1
+Architect: slice s2:r1
+Full review: slice s2:r1
 ```
 
-- The heading has the id, the door and who decided it: `orchestrator` or `Dhruv`. A one-way door is never the orchestrator's.
+- The heading has the id, the door and who decided it: `orchestrator` or `user`. A one-way door is never the orchestrator's.
 - `Applies` names the slices whose agents must know it. Leave it out when another slice might need it too: a slice you forget never sees the ruling.
 - `Blocks` and `Waits` take one finding a line. `status` prints each line ready to use, as `Waits`: change it where the finding blocks.
 - `Answers` names the call that waits for this ruling, one a line. That agent gets the ruling and its reason.
+- `Architect` has the architect look at that round's findings together before the fix, and the fixer follows its direction. Ask for it when findings share a cause you can't name, when the same trouble comes back, or when the tests can't pin the behaviour down. After two fixes that did not hold, it is what allows another one.
+- `Full review` has every reviewer judge the whole slice again after that round's fix, instead of only the fix commits by those whose findings blocked. Ask for it when the fix changes the design or reaches far beyond the findings.
 - The reason cites a principle by name, or a goal from `DESIGN.md`.
 - Never edit a ruling: finished work may rest on it. To change course write a new one that `Replaces` it. The old one then no longer reaches new agents.
 - A reviewer may challenge a ruling with new evidence. Raising it again without any is settled by the same ruling.
@@ -136,22 +140,20 @@ Messages go one way: subagents may SendMessage to `"main"`, and you never reply 
 
 ## context.md
 
-Every agent except the Paystack review reads it first, so keep it short and leave out what only some slices need. You write it at seed, and afterwards only add an environment fact that you found out yourself.
+Every agent reads it first, so keep it short and leave out what only some slices need. You write it at seed, and afterwards only add an environment fact that you found out yourself.
 
-- **Principles**: `~/.claude/rules/principles.md`, copied whole. Leave out `main-session.md`: it is for you, not for subagents.
-- **Code standards**: `~/.claude/rules/code.md` and the code rules of the repo CLAUDE.md. The builder, fixer and architect don't load CLAUDE.md, and the reviewers judge against these.
 - **Mechanics**: the check tiers, the integration target and the base SHA.
 - **Environment facts**: one line each, so each environment quirk is diagnosed once. Start from the facts in the last milestone's report that still hold.
 
-No decisions: those are rulings. The facts and decisions that agents report travel to later agents in their prompts.
+No decisions: those are rulings. No principles or code standards: agents preload the `essentials:principles` skill and read the repository's `CLAUDE.md`, and rules for a kind of file load by themselves. The facts and decisions that agents report travel to later agents in their prompts.
 
 ## Exceptions
 
 The workflow returns early with structured state, `done`, `head` and the facts gathered so far. Every kind, with what changes the outcome on resume, is in `reference/workflow-skeleton.md`.
 
 Two of them question the plan, so don't just push them through:
-- `design-unsettled`: two drafts did not give a design the architect accepts. Settle the design yourself, or with Dhruv when it is a one-way door.
-- `fixes-exhausted`: two fixes did not hold. What both assumed is probably wrong. Name that assumption and have it tested before anything else is tried.
+- `design-unsettled`: two drafts did not give a design the architect accepts. Settle the design yourself, or with the user when it is a one-way door.
+- `fixes-exhausted`: two fixes did not hold. What both assumed is probably wrong. A ruling with `Architect` for that round has the design looked at again and allows one more fix.
 
 Orchestrator events, outside the workflow: merge conflicts, and CI red after push.
 
@@ -159,13 +161,13 @@ Write a ruling, usually one that `Answers` the call that should hear it, then `p
 
 ## Finish
 
-1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id> · <check, once it has one>`. That file is kept across milestones. For a cause seen twice, use the first that fits, as "Put a rule where it can't be skipped" in `~/.claude/rules/main-session.md` says: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
+1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id> · <check, once it has one>`. That file is kept across milestones. For a cause seen twice, use the first that fits: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
    - Prove the check: put the original mistake back and see it caught.
-   - Propose it to Dhruv as its own change, outside the milestone's commits.
+   - Propose it to the user as its own change, outside the milestone's commits.
 2. **Move lasting rulings** to the project's `DESIGN.md`, as a proposed change.
 3. **Report**, outcome first, in complete sentences. `conveyor.ts report` drafts everything below except CI status and what was not verified:
    - slices with their commit SHAs, and each expectation with its proof;
-   - your rulings, listed apart from Dhruv's;
+   - your rulings, listed apart from the user's;
    - the clean-up list: findings that did not block, with their rulings, and every `unverified:<property>`;
    - CI status, what was verified and what was not;
    - review rounds per slice, and time and token use per agent.

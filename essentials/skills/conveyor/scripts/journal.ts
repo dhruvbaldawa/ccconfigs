@@ -63,8 +63,8 @@ const SLICE_LABELS = [
   /^(?:draft|design):([\w.-]+):d\d+$/,
   /^(?:implement|prove):([\w.-]+)$/,
   /^simplify:slice ([\w.-]+)$/,
-  /^fix:slice ([\w.-]+):r\d+$/,
-  /^review:\w+:slice ([\w.-]+):r\d+(?::|$)/,
+  /^(?:consult|fix):slice ([\w.-]+):r\d+$/,
+  /^review:\w+:slice ([\w.-]+):r\d+$/,
 ];
 
 /** The slice a step belongs to, or null for a step of the milestone end. */
