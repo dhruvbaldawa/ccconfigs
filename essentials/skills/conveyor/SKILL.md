@@ -48,41 +48,53 @@ Not sure which it is → it is Dhruv's. If running something can settle a questi
    - The skills that default subagents invoke by name are installed: simplify, and security-audit when a slice is a risk.
    - Push access works: `git push --dry-run` to the integration target.
    - Record the integration target: branch, push destination, PR or direct.
-6. **Workspace**: `.conveyor/<milestone>/`, with `.conveyor/` in `.git/info/exclude`.
-   - Copy `workflow.js` from this skill's base directory there, then stamp the run's name: replace `name: 'conveyor-run',` in the copy with `name: '<milestone> · <milestone title>',` (a few words from PLAN.md, single quotes escaped). That is the run's title in /workflows.
-   - Write `args.json` beside it; `reference/workflow-skeleton.md` defines every field.
-   - Write `context.md` (sections below), `rulings.md`, and an empty `log.md`.
-   - With the Paystack review: copy `scripts/paystack.py` there too, and write `about/<slice id>.md` for each slice: what it is for, its known limits, and the rulings that apply. That reviewer never sees context.md.
+6. **Workspace**: `.conveyor/<milestone>/`, with `.conveyor/` in `.git/info/exclude`. You write four files, and `scripts/conveyor.ts` makes the rest (see Files):
+   - `plan.md`, `context.md` and `rulings.md`;
+   - `settings.json`; `reference/workflow-skeleton.md` defines every field. A slice's `planExcerpt` says what it is for and its known limits: with its rulings, it is all the Paystack review is told.
 7. **Go**: show `plan.md` and wait for Dhruv's go. Nothing launches while an open question blocks a slice.
+
+## Files
+
+| File | Written by | Holds |
+|---|---|---|
+| `plan.md` | you, at seed | what we build and the expectations |
+| `context.md` | you, at seed | what every agent needs and no slice changes |
+| `rulings.md` | you, during the run | every decision, once |
+| `settings.json` | you, at seed | the run's settings |
+| `workflow.js`, `about/`, `paystack.py` | `conveyor.ts prepare` | never edit these |
+
+What happened in the run is in its `journal.jsonl`. Don't keep a log or a state page of your own: ask the script.
+
+`bun <skill-dir>/scripts/conveyor.ts`:
+- `prepare <workspace>` checks `rulings.md`, writes the settings and rulings into `workflow.js`, and writes `about/<slice id>.md` for each slice and `about/milestone.md`. Run it before every launch and resume.
+- `status <workspace> <transcript dir>` says what is true now: the slices and their heads, the last step, and the findings and questions that wait for you, with the lines to rule on them.
+- `report <workspace> <transcript dir>` writes the facts of the final report to `report-draft.md`.
 
 ## Launch
 
-`Workflow({scriptPath: '.conveyor/<milestone>/workflow.js', args})`.
-- Never pass the script inline, and never edit the copy after launch.
-- Re-plan by changing `args`, then resume with `scriptPath` + `resumeFromRunId`. Resume replays the longest unchanged prefix of agent calls from cache; the first changed call and everything after it run live. So:
-  - Rulings go in `args.rulings[<rulingsKey>]` and answers in `args.answers[<answerKey>]`. The exception names the key.
-  - Never put either in `standards`: it opens every prompt, so changing it re-runs the whole milestone, committed slices included.
-- One workflow call runs the whole milestone; needing a new script mid-run is itself an exception, recorded in context.md.
+`prepare`, then `Workflow({scriptPath: '<workspace>/workflow.js'})`, without args. To go on after a stop: write the ruling, `prepare`, and call it again with `resumeFromRunId`.
+- Never pass the script or the settings inline.
+- A resume takes the longest unchanged prefix of agent calls from cache; the first changed call and everything after it run live. An answer changes only the prompt of the call it names. A ruling's text goes to the agents through `about/`, which changes no prompt.
+- Never put a decision in `standards`: it opens every prompt, so changing it re-runs the whole milestone, committed slices included.
+- One workflow call runs the whole milestone; needing a new script mid-run is itself an exception.
 
 ## Watch
 
 Arm a Monitor on the run's transcript dir (from the Workflow result):
-`bun <skill-dir>/scripts/watch-run.ts <transcriptDir>`, with `timeout_ms: 1800000`.
-- When it expires, re-arm it. On a subscription, Claude Code keeps this session's prompt cache for an hour, so keep the expiry well under that: each wake refreshes the cache ("The cache in Claude Code" in `~/.claude/rules/main-session.md`).
+`bun <skill-dir>/scripts/watch-run.ts <transcriptDir>`, with `timeout_ms: 1800000`, and `--slices <workspace>/settings.json` when you push after each slice. It speaks only when there is something for you to do; the user follows the steps in `/workflows`. The workflow itself wakes you when it returns.
+- When it expires, re-arm it and say nothing. On a subscription, Claude Code keeps this session's prompt cache for an hour, so keep the expiry well under that: each wake refreshes the cache ("The cache in Claude Code" in `~/.claude/rules/main-session.md`).
 - The watcher keeps its state in the transcript dir, so a re-armed watcher never repeats an event.
 
 | Event | You do |
 |---|---|
-| `started <label>` | Nothing. The wake refreshes the cache. |
-| `finished <label>` | Read that agent's result in `journal.jsonl`. Write new facts and decisions to context.md and evidence to log.md. |
-| the first `started` of the next slice (`draft:<id>:d1` or `implement:<id>`), or of `review:…:milestone:r1` | Push per slice: the slice before it is done and approved. Push its head explicitly: `git push <remote> <sha>:refs/heads/<branch>`, where `<sha>` is the last sha in that slice's implement, prove, simplify and fix results in the journal. Never a bare `git push`: the next agent may already have committed. |
-| workflow returns `needs-rulings` | Rule on every finding at once (see Rulings) and resume. Do it promptly: the run is standing still. |
-| workflow returns `question` | Answer from the plan, the principles or a ruling, or ask Dhruv; record it; put the answer in `args.answers[<answerKey>]` and resume. |
+| `slice-done <id> <sha>` | Push it: `git push <remote> <sha>:refs/heads/<branch>`. Never a bare `git push`: the next agent may already have committed. |
+| workflow returns `needs-rulings` | Rule on every finding at once (see Rulings), `prepare` and resume. Do it promptly: the run is standing still. |
+| workflow returns `question` | Answer from the plan, the principles or a ruling, or ask Dhruv; write a ruling that `Answers` the `answerKey`, `prepare` and resume. |
 | workflow returns `complete` | Push `result.head` explicitly, in both push modes: it carries the last slice and every milestone-end commit. Then do Finish. |
 | workflow returns another exception | See Exceptions. |
 | `stall <label> <tool> <N>min` | PushNotification to Dhruv with agent, tool and minutes. A permission prompt is Dhruv's to approve. A hung command: stop the run from `/workflows` and resume. |
 | `long <label> turns=N ctx=Kk` | PushNotification: "<label> is long: N turns, Kk". Dhruv decides whether to split. |
-| agent message | Write it into context.md. Never reply (see Messaging). A question that needs an answer goes to Dhruv and under Open questions. |
+| agent message | Never reply (see Messaging). Facts and decisions reach later agents by themselves. Write a ruling only when you decide something because of it; what is Dhruv's to decide goes to Dhruv. |
 
 ## Rulings
 
@@ -95,42 +107,43 @@ Examples, not a list to match against: a bug a user would hit; a risk to access,
 - You want the run to finish, which is a reason to let too much through. So every finding you don't block gets a ruling with its reason too. One ruling can cover several findings.
 - Look for the common cause before ruling one by one. Findings with one cause mean one fix.
 
-Every decision goes in `rulings.md`, yours and Dhruv's:
+Every decision goes in `rulings.md`, yours and Dhruv's, and nowhere else:
 
 ```text
-M6-R12 · two-way · decided by: orchestrator · active
+## M6-R12 · two-way · orchestrator
 Question: What does the page show when GitHub is down?
-Ruling:   Say so and offer "Try again". Never show old access.
-Reason:   Expect failure. Showing old access could expose code.
-Applies:  M6-E4, slice 2
+Ruling: Say so and offer "Try again". Never show old access.
+Reason: Expect failure. Showing old access could expose code.
+Applies: s2
 Replaces: M6-R7
+Blocks: slice s2:r1 · senior:page.ts-old-access
+Waits: slice s2:r1 · test:page.test.ts-wording
+Answers: design:s2:d1
 ```
 
+- The heading has the id, the door and who decided it: `orchestrator` or `Dhruv`. A one-way door is never the orchestrator's.
+- `Applies` names the slices whose agents must know it. Leave it out when another slice might need it too: a slice you forget never sees the ruling.
+- `Blocks` and `Waits` take one finding a line. `status` prints each line ready to use, as `Waits`: change it where the finding blocks.
+- `Answers` names the call that waits for this ruling, one a line. That agent gets the ruling and its reason.
 - The reason cites a principle by name, or a goal from `DESIGN.md`.
-- Never edit a ruling: finished work may rest on it. To change course write a new one that `Replaces` it, and mark the old one `replaced by M6-R12`.
+- Never edit a ruling: finished work may rest on it. To change course write a new one that `Replaces` it. The old one then no longer reaches new agents.
 - A reviewer may challenge a ruling with new evidence. Raising it again without any is settled by the same ruling.
 - Ruling ids stay in the workspace, never in code or commit messages.
 
 ## Messaging
 
-Messages go one way: subagents may SendMessage to `"main"`, and you never reply to a workflow agent, whatever an incoming message's reply hint says. A workflow agent can't wait for an answer, so answers go through `args.answers` and a resume.
+Messages go one way: subagents may SendMessage to `"main"`, and you never reply to a workflow agent, whatever an incoming message's reply hint says. A workflow agent can't wait for an answer, so answers go through a ruling and a resume.
 
 ## context.md
 
-You are its only writer; subagents read it first and report facts, decisions and questions through their results. No size budget for now.
+Every agent except the Paystack review reads it first, so keep it short and leave out what only some slices need. You write it at seed, and afterwards only add an environment fact that you found out yourself.
 
-- **Principles**: `~/.claude/rules/principles.md`, copied whole at seed. Leave out `main-session.md`: it is for you, not for subagents.
-- **Code standards**: `~/.claude/rules/code.md` and the code rules of the repo CLAUDE.md, copied at seed. The builder, fixer and architect don't load CLAUDE.md, and the reviewers judge against these.
-- **Mechanics**:
-  - the seed answers;
-  - the check tiers;
-  - the integration target;
-  - the base SHA.
-- **Decisions**: what the agents decided, one line plus the reason, and the rulings that apply, by id.
-- **Open questions**: each with who answers it.
-- **Environment facts**: one line each, so each environment quirk is diagnosed once.
+- **Principles**: `~/.claude/rules/principles.md`, copied whole. Leave out `main-session.md`: it is for you, not for subagents.
+- **Code standards**: `~/.claude/rules/code.md` and the code rules of the repo CLAUDE.md. The builder, fixer and architect don't load CLAUDE.md, and the reviewers judge against these.
+- **Mechanics**: the check tiers, the integration target and the base SHA.
+- **Environment facts**: one line each, so each environment quirk is diagnosed once. Start from the facts in the last milestone's report that still hold.
 
-`log.md` holds evidence and history. Nobody reads it during the run.
+No decisions: those are rulings. The facts and decisions that agents report travel to later agents in their prompts.
 
 ## Exceptions
 
@@ -142,7 +155,7 @@ Two of them question the plan, so don't just push them through:
 
 Orchestrator events, outside the workflow: merge conflicts, and CI red after push.
 
-Record a ruling, then pull the lever: usually an answer keyed to the call that should hear it. A resume replays every call before the changed one, so a lever on an earlier call re-runs everything after it. Fixing the environment or editing context.md changes no prompt: pair it with an answer keyed to the failed call, or the same result replays from cache. After a resume, earlier results stay in `journal.jsonl`, so push shas remain findable.
+Write a ruling, usually one that `Answers` the call that should hear it, then `prepare` and resume. A resume replays every call before the changed one, so a lever on an earlier call re-runs everything after it. Fixing the environment or editing context.md changes no prompt: pair it with a ruling that `Answers` the failed call, or the same result replays from cache. `status` gives every slice's head, also after a resume.
 
 ## Finish
 
@@ -150,9 +163,9 @@ Record a ruling, then pull the lever: usually an answer keyed to the call that s
    - Prove the check: put the original mistake back and see it caught.
    - Propose it to Dhruv as its own change, outside the milestone's commits.
 2. **Move lasting rulings** to the project's `DESIGN.md`, as a proposed change.
-3. **Report**, outcome first, in complete sentences:
+3. **Report**, outcome first, in complete sentences. `conveyor.ts report` drafts everything below except CI status and what was not verified:
    - slices with their commit SHAs, and each expectation with its proof;
    - your rulings, listed apart from Dhruv's;
    - the clean-up list: findings that did not block, with their rulings, and every `unverified:<property>`;
    - CI status, what was verified and what was not;
-   - review rounds per slice, and time and token use per agent, from `/workflows`.
+   - review rounds per slice, and time and token use per agent.

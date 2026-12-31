@@ -1,26 +1,29 @@
 // ABOUTME: Canonical conveyor Workflow script: per slice draft → design → implement → simplify → review → fix, then the milestone end.
-// ABOUTME: Copied to .conveyor/<milestone>/workflow.js and launched only by scriptPath; everything task-specific comes from args.
+// ABOUTME: Copied to .conveyor/<milestone>/workflow.js and launched only by scriptPath; everything task-specific is in the settings block.
 
-// Seed replaces the name below with '<milestone> · <milestone title>' in the copy;
-// it is the run's title in /workflows. The live status is the log() line.
+// conveyor.ts writes the milestone's title over the name below in the copy: it
+// is the run's title in /workflows. The live status is the log() line.
 export const meta = {
   name: 'conveyor-run',
   description: 'Draft, build, review and fix every slice; return early when the orchestrator has to decide',
   // No phases entry: each slice declares its own phase() group below.
 }
 
-// ---- args (written by the orchestrator at seed; see reference/workflow-skeleton.md) ----
-const WS = args.workspace                     // absolute path to .conveyor/<milestone>
-const SLICES = args.slices                    // [{ id, title?, planExcerpt, commits, expectations: [{ id, text }], draft?, risk? }]
-const CHECK = args.checkCommand               // commit tier; the pre-commit hook runs it
-const RUN_CHECK = args.runCheck || null       // optional run tier, on the final head
-const REVIEWERS = args.reviewers || []        // subset of ['senior', 'paystack', 'test']
-const PAYSTACK = args.paystack || {}          // { repo, skill, safety? }, for the paystack reviewer
-const ANSWERS = args.answers || {}            // { <label of the asking call>: [answer, ...] }
-const RULINGS = args.rulings || {}            // { '<scope>:r<round>': { <finding id>: { blocks, ruling } } }
-const STANDARDS = args.standards || ''        // short orchestrator-specific notes only
+// ---- settings (see reference/workflow-skeleton.md) ----
+// settings:begin, written by `conveyor.ts prepare` from settings.json and rulings.md; never edit it by hand
+const settings = args
+// settings:end
+const WS = settings.workspace                     // absolute path to .conveyor/<milestone>
+const SLICES = settings.slices                    // [{ id, title?, planExcerpt, commits, expectations: [{ id, text }], draft?, risk? }]
+const CHECK = settings.checkCommand               // commit tier; the pre-commit hook runs it
+const RUN_CHECK = settings.runCheck || null       // optional run tier, on the final head
+const REVIEWERS = settings.reviewers || []        // subset of ['senior', 'paystack', 'test']
+const PAYSTACK = settings.paystack || {}          // { repo, skill, safety? }, for the paystack reviewer
+const ANSWERS = settings.answers || {}            // { <label of the asking call>: [answer, ...] }
+const RULINGS = settings.rulings || {}            // { '<scope>:r<round>': { <finding id>: { blocks, ruling } } }
+const STANDARDS = settings.standards || ''        // short orchestrator-specific notes only
 const DRAFTS = 2, FIXES = 2                   // past these, the plan or the approach is wrong, and the orchestrator decides
-let head = args.baseSha                       // commit ranges start here
+let head = settings.baseSha                       // commit ranges start here
 
 const TYPE = { senior: 'essentials:senior-engineer-reviewer', test: 'essentials:test-reviewer' }
 const isMap = x => !!x && typeof x === 'object' && !Array.isArray(x)
@@ -29,6 +32,7 @@ const invalid = []
 if (!WS || !CHECK || !head || !Array.isArray(SLICES)) invalid.push('workspace, checkCommand, baseSha and slices are required')
 if (!REVIEWERS.length) invalid.push('reviewers must name at least one reviewer, or commits go unreviewed')
 if (REVIEWERS.some(r => r !== 'paystack' && !TYPE[r])) invalid.push('reviewers must be a subset of senior, paystack, test')
+if (Array.isArray(SLICES) && SLICES.some(s => !/^[\w.-]+$/.test(s.id) || s.id === 'milestone')) invalid.push('slice ids are letters, digits, dots, dashes and underscores, and not "milestone"')
 if (REVIEWERS.includes('paystack') && !(PAYSTACK.repo && PAYSTACK.skill)) invalid.push('paystack needs repo, where the slices are built, and skill, the folder of the review skill')
 const expectationIds = []
 for (const slice of Array.isArray(SLICES) ? SLICES : []) {
@@ -87,7 +91,7 @@ const FINDINGS = {
         severity: { enum: ['critical', 'high', 'medium', 'low'] },
         evidence: { type: 'string', description: 'what you ran or read that shows it' },
       } } },
-    facts: { type: 'array', items: { type: 'string' }, description: 'reusable environment facts for context.md' },
+    facts: { type: 'array', items: { type: 'string' }, description: 'reusable environment facts, passed on to later agents' },
   },
 }
 const CHECK_RESULT = {
@@ -118,8 +122,11 @@ const carried = () => (facts.length || decisions.length)
 const answered = key => (ANSWERS[key] || []).length
   ? '\n\n## Answers from the orchestrator\n' + ANSWERS[key].map(a => '- ' + a).join('\n')
   : ''
+// What the current work is for and the rulings that apply to it. The prompt only names the file: a new ruling must not
+// change the prompt of a step that already ran, or a resume would run it again.
+let about = 'about/milestone.md'
 const prompt = (body, label) => (STANDARDS ? STANDARDS + '\n' : '') +
-  'Workspace: ' + WS + ' (read context.md there first). Commit tier: ' + CHECK + '\n' + body + carried() + answered(label)
+  'Workspace: ' + WS + ' (read context.md there first, then ' + about + ': what this is for and the rulings that apply). Commit tier: ' + CHECK + '\n' + body + carried() + answered(label)
 
 // ---- live status: one narrator line per step, so the run reads as what it is doing ----
 const short = sha => (sha || '').slice(0, 7)
@@ -170,12 +177,12 @@ const WROTE = { type: 'object', required: ['file'], properties: { file: { type: 
 const recordOf = (scope, round) => WS + '/reviews/' + scope.replace(/\W+/g, '-') + '-r' + round + '.json'
 
 // blockers: the ids of this reviewer's findings that the last fix was for; the verifier says of each whether it is gone.
-async function paystackReview({ scope, about, base, round, blockers, context, label, P }) {
+async function paystackReview({ scope, base, round, blockers, context, label, P }) {
   const step = (name, words) => agent(
     'Run exactly this command and change nothing: python3 -I ' + [WS + '/paystack.py', ...words].map(shellQuote).join(' ') +
     '\nIt works only on files of this review in a temporary folder and the workspace. It prints one line of JSON. Return its fields exactly as printed.' + answered(label),
     { label: label + ':' + name, model: 'haiku', schema: STEP, phase: P })
-  const ready = await step('prepare', ['start', PAYSTACK.skill, PAYSTACK.repo, base, about])
+  const ready = await step('prepare', ['start', PAYSTACK.skill, PAYSTACK.repo, base, WS + '/' + about])
   if (!ready || !ready.ok) { say('paystack review not prepared: ' + (ready && ready.error)); return null }
   const lines = '\ninstructions: ' + PAYSTACK.skill + '/references' +
     ['checkout', 'scratch', 'base', 'head', 'about'].map(k => '\n' + k + ': ' + ready[k]).join('') +
@@ -214,8 +221,8 @@ function named(k, findings) {
 const replaceApproach = n => n < FIXES ? '' :
   '\nAn earlier fix did not settle this. Replace the approach: do not add to it. Say in decisions which assumption was wrong.'
 
-// about: the file that tells the paystack reviewer what the change is for. known: findings already ruled on elsewhere.
-async function reviewLoop({ scope, base, risk, P, expectations, proof, about, known }) {
+// known: findings already ruled on elsewhere.
+async function reviewLoop({ scope, base, risk, P, expectations, proof, known }) {
   const ledger = []         // every finding of this scope with its ruling
   let asked = REVIEWERS.concat(risk ? ['security'] : [])
   let blockers = [], fixBase = null, fixProof = []
@@ -236,7 +243,7 @@ async function reviewLoop({ scope, base, risk, P, expectations, proof, about, kn
       const label = 'review:' + k + ':' + scope + ':r' + round
       const mine = blockers.map(f => f.id).filter(id => id.startsWith(k + ':')).map(id => id.slice(k.length + 1))
       const v = k === 'paystack'
-        ? await paystackReview({ scope, about, base: from, round, blockers: mine, context: task + '\n' + context, label, P })
+        ? await paystackReview({ scope, base: from, round, blockers: mine, context: task + '\n' + context, label, P })
         : await agent(prompt(
           (k === 'security' ? 'Invoke the security-audit skill in focused-review mode on commit range ' + range + '. Do not spawn agents. Return its results as findings.\n' : '') +
           task + '\n' + context + '\nHook log from the last commit: ' + (lastHookLog || '(missing: run the commit tier yourself)'), label),
@@ -253,7 +260,8 @@ async function reviewLoop({ scope, base, risk, P, expectations, proof, about, kn
     const rulings = RULINGS[rulingsKey] || {}
     const missing = findings.map(f => f.id).filter(id => !rulings[id])
     const unknown = Object.keys(rulings).filter(id => !findings.some(f => f.id === id))
-    if (missing.length || unknown.length) return { exception: exit('needs-rulings', { scope, rulingsKey, findings, missing, unknown }) }
+    // A round that ran again can return fewer findings. rulings.md is never edited, so an old ruling must not stop the run.
+    if (missing.length) return { exception: exit('needs-rulings', { scope, rulingsKey, findings, missing, unknown }) }
     const now = findings.map(f => ({ ...f, round, ...rulings[f.id] }))
     ledger.push(...now)
     blockers = now.filter(f => f.blocks)
@@ -290,6 +298,7 @@ for (const [i, slice] of SLICES.entries()) {
   const builder = { agentType: 'essentials:implementer', phase: P }
   where = slice.id + ' (' + (i + 1) + '/' + SLICES.length + ')'
   current = { slice: slice.id }
+  about = 'about/' + slice.id + '.md'
 
   let approved = ''
   if (slice.draft !== false) {
@@ -335,7 +344,7 @@ for (const [i, slice] of SLICES.entries()) {
     { schema: COMMITS, phase: P })
   if (simple.exception) return simple.exception
 
-  const review = await reviewLoop({ scope, base, risk: slice.risk, P, expectations: slice.expectations, proof, about: WS + '/about/' + slice.id + '.md', known: [] })
+  const review = await reviewLoop({ scope, base, risk: slice.risk, P, expectations: slice.expectations, proof, known: [] })
   if (review.exception) return review.exception
   ledger.push(...review.ledger)
   done.push({ slice: slice.id, base, head, rounds: review.rounds, extraFiles: impl.r.extraFiles || [], open: review.open })
@@ -345,10 +354,11 @@ for (const [i, slice] of SLICES.entries()) {
 // ---- milestone end: one review of the whole, then the run check on the final head ----
 where = 'milestone end'
 current = {}
+about = 'about/milestone.md'
 const P = 'Milestone end'
-const whole = { risk: SLICES.some(s => s.risk), P, expectations: SLICES.flatMap(s => s.expectations), proof: allProof, about: WS + '/plan.md' }
+const whole = { risk: SLICES.some(s => s.risk), P, expectations: SLICES.flatMap(s => s.expectations), proof: allProof }
 
-const milestone = await reviewLoop({ ...whole, scope: 'milestone', base: args.baseSha, known: ledger })
+const milestone = await reviewLoop({ ...whole, scope: 'milestone', base: settings.baseSha, known: ledger })
 if (milestone.exception) return milestone.exception
 ledger.push(...milestone.ledger)
 
@@ -373,7 +383,7 @@ while (RUN_CHECK) {
     const fixBase = head
     const fixLabel = 'fix:run-check:r' + runCheck.rounds
     const fix = await work('fixer', fixLabel,
-      'The milestone run check is red. Fix exactly this finding, as new commits (commit range ' + args.baseSha + '..' + head + '):\n' +
+      'The milestone run check is red. Fix exactly this finding, as new commits (commit range ' + settings.baseSha + '..' + head + '):\n' +
       JSON.stringify([{ id: 'run-check-red', file: '', summary: RUN_CHECK + ' failed; last 80 lines:\n' + check.tail }]) + replaceApproach(fixes),
       { agentType: 'essentials:fixer', schema: COMMITS, phase: P }, { scope: 'run-check' })
     if (fix.exception) return fix.exception

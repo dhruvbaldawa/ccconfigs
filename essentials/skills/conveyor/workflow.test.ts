@@ -15,7 +15,7 @@ function body(): string {
   if (!m) throw new Error('meta block not found');
   const rest = SOURCE.replace(META, '');
   // A meta block closed some other way would let the match run into the body.
-  if (!rest.includes('const WS = args.workspace')) throw new Error('meta strip cut into the script body');
+  if (!rest.includes('const WS = settings.workspace')) throw new Error('meta strip cut into the script body');
   return rest;
 }
 
@@ -123,6 +123,14 @@ describe('the flow', () => {
       ...slice('s1'), ...slice('s2'), 'review:senior:milestone:r1', 'review:test:milestone:r1', 'run-check:r1',
     ]);
     expect(result.done.map((d: any) => d.slice)).toEqual(['s1', 's2']);
+  });
+
+  test('every step is sent to the file of its slice, and the milestone end to its own', async () => {
+    const { calls } = await run(ARGS({ slices: [SLICE('s1'), SLICE('s2')], rulings: { 'slice s1:r1': blocks('senior:x') } }), { ...ok, 'review:senior:slice': once(found('x')) });
+    for (const c of calls) {
+      const id = /[: ](s\d)(:|$)/.exec(c.label)?.[1] ?? 'milestone';
+      expect(c.prompt).toContain(`about/${id}.md: what this is for`);
+    }
   });
 
   test('each step runs its own agent', async () => {
@@ -250,9 +258,11 @@ describe('rulings', () => {
     expect(result).toMatchObject({ kind: 'needs-rulings', missing: ['test:x'], unknown: [] });
   });
 
-  test('a ruling on an unknown finding is refused', async () => {
-    const { result } = await run(ARGS({ rulings: { 'slice s1:r1': blocks(...ids, 'senior:typo') } }), both);
-    expect(result).toMatchObject({ kind: 'needs-rulings', missing: [], unknown: ['senior:typo'] });
+  test('a ruling on a finding the round did not return shows only while another is missing', async () => {
+    const { result } = await run(ARGS({ rulings: { 'slice s1:r1': blocks('senior:x', 'senior:y', 'test:typo') } }), both);
+    expect(result).toMatchObject({ kind: 'needs-rulings', missing: ['test:x'], unknown: ['test:typo'] });
+    const rerun = await run(ARGS({ rulings: { 'slice s1:r1': waits(...ids, 'senior:gone') } }), both);
+    expect(rerun.result.status).toBe('complete');
   });
 
   test('nothing blocks → no fix; the findings stay open with their rulings', async () => {

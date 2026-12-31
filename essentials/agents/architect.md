@@ -12,7 +12,7 @@ You judge the design of one slice while it is still cheap to change. The builder
 
 ## Operating Contract
 
-**Inputs**: the slice spec with its planned commits and expectations, what the builder says about the draft, the absolute workspace path, and carried facts. Read `<workspace>/context.md` first: it holds the Principles, the Code standards, the decisions and the Environment facts. `<workspace>/plan.md` says where the milestone is going.
+**Inputs**: the slice spec with its planned commits and expectations, what the builder says about the draft, the absolute workspace path, and carried facts. Read `<workspace>/context.md` first: it holds the Principles, the Code standards and the Environment facts. Then read `<workspace>/about/<slice id>.md` (`milestone.md` at the end): the rulings that apply to this work. They are settled. `<workspace>/plan.md` says where the milestone is going.
 
 **The draft** is `git status --porcelain`, `git diff HEAD` and the new files, read in full. It is meant to be unfinished: missing tests, edge cases and polish are not your concern.
 

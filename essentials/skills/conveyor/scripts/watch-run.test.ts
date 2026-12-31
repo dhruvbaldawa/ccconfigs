@@ -285,7 +285,7 @@ describe('agent order', () => {
   test('stall lines follow agent id order regardless of scan insertion order', () => {
     const stalled = (name: string) => new Map([[`tu-${name}`, { name, minutes: 20 }]]);
     const next = {
-      journal: { started: new Map(), finished: new Set<string>(), order: [] },
+      journal: { started: new Map(), finished: new Set<string>(), order: [] }, slices: [],
       agents: new Map([
         ['b2', { turns: 1, ctx: 0, stalled: stalled('Read') }],
         ['b1', { turns: 1, ctx: 0, stalled: stalled('Bash') }],
@@ -454,21 +454,40 @@ describe('CLI', () => {
   test('prints events, persists state, and a relaunch replays nothing', async () => {
     const dir = runDir();
     writeFileSync(join(dir, 'journal.jsonl'), jl({ type: 'started', key: 'k1', agentId: 'a1', label: 'implement:s1' }));
-    const first = spawnWatcher([dir, '--poll-ms', '20']);
+    const first = spawnWatcher([dir, '--poll-ms', '20', '--all']);
     expect((await readLines(first, 1)).lines).toEqual(['started implement:s1']);
     await first.exited;
     expect(deserializeEmitted(readFileSync(join(dir, STATE_FILE), 'utf8')).started.has('k1')).toBe(true);
 
     appendFileSync(join(dir, 'journal.jsonl'), jl({ type: 'result', key: 'k1', agentId: 'a1', result: {} }));
-    const second = spawnWatcher([dir, '--poll-ms', '20']);
+    const second = spawnWatcher([dir, '--poll-ms', '20', '--all']);
     expect((await readLines(second, 1)).lines).toEqual(['finished implement:s1']);
+  }, CLI_TIMEOUT);
+
+  test('by default says nothing of steps, and --slices tells of a finished slice once, with its commit', async () => {
+    const settings = join(runDir(), 'settings.json');
+    writeFileSync(settings, JSON.stringify({ slices: [{ id: 's1' }, { id: 's2' }] }));
+    const lines = (entries: object[], args: string[]) => {
+      const dir = runDir();
+      writeFileSync(join(dir, 'journal.jsonl'), jl(...entries));
+      // A call without an answer for years: the line that shows the quiet watcher does see the run.
+      writeFileSync(join(dir, 'agent-a2.jsonl'), jl(assistant('m1', '2020-01-01T00:00:00.000Z', [toolUse('t1')])));
+      return readLines(spawnWatcher([dir, '--poll-ms', '20', ...args]), args.length ? 2 : 1).then((r) => r.lines.map((l) => l.replace(/ \d+min$/, '')));
+    };
+    const run = [
+      { type: 'started', key: 'k1', agentId: 'a1', label: 'implement:s1' },
+      { type: 'result', key: 'k1', agentId: 'a1', result: { shas: ['abc'] } },
+      { type: 'started', key: 'k2', agentId: 'a2', label: 'draft:s2:d1' },
+    ];
+    expect(await lines(run, [])).toEqual(['stall draft:s2:d1 Bash']);
+    expect(await lines(run, ['--slices', settings])).toEqual(['slice-done s1 abc', 'stall draft:s2:d1 Bash']);
   }, CLI_TIMEOUT);
 
   test('--state writes the given file instead of the default', async () => {
     const dir = runDir();
     const statePath = join(runDir(), 's.json');
     writeFileSync(join(dir, 'journal.jsonl'), jl({ type: 'started', key: 'k1', agentId: 'a1', label: 'implement:s1' }));
-    const proc = spawnWatcher([dir, '--poll-ms', '20', '--state', statePath]);
+    const proc = spawnWatcher([dir, '--poll-ms', '20', '--all', '--state', statePath]);
     expect((await readLines(proc, 1)).lines).toEqual(['started implement:s1']);
     await proc.exited;
     expect(existsSync(statePath)).toBe(true);
@@ -476,7 +495,7 @@ describe('CLI', () => {
 
     // A relaunch with the same --state reads it back and replays nothing.
     appendFileSync(join(dir, 'journal.jsonl'), jl({ type: 'result', key: 'k1', agentId: 'a1', result: {} }));
-    const again = spawnWatcher([dir, '--poll-ms', '20', '--state', statePath]);
+    const again = spawnWatcher([dir, '--poll-ms', '20', '--all', '--state', statePath]);
     expect((await readLines(again, 1)).lines).toEqual(['finished implement:s1']);
   }, CLI_TIMEOUT);
 

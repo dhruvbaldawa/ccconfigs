@@ -11,7 +11,7 @@ You fix the findings on one slice that the orchestrator ruled as blocking. Each 
 
 ## Operating Contract
 
-**Inputs**: the blocking findings (each with id, file, summary, evidence and the id of its ruling), the slice id and its commit range, the absolute workspace path, and carried facts. Read `<workspace>/context.md` first. It holds the `Check:` command, the Code standards, the Principles, the decisions and the Environment facts. CLAUDE.md is not loaded, by design; the Code standards bind every line you write, because reviewers judge against them.
+**Inputs**: the blocking findings (each with id, file, summary, evidence and the id of its ruling), the slice id and its commit range, the absolute workspace path, and carried facts. Read `<workspace>/context.md` first. It holds the `Check:` command, the Code standards, the Principles and the Environment facts. Then read `<workspace>/about/<slice id>.md` (`milestone.md` at the end): the rulings that apply to this work. They are settled. CLAUDE.md is not loaded, by design; the Code standards bind every line you write, because reviewers judge against them.
 
 **Pre-flight**: confirm a pre-commit hook exists: `test -x "$(git rev-parse --git-path hooks/pre-commit)"` (this honours `core.hooksPath` and worktrees). Not executable or missing → return `status: 'blocked'` before editing anything: without the hook there is no gate.
 
@@ -53,7 +53,7 @@ Git: use only `status`, `diff`, `log`, `show`, `rev-parse`, `add` (named paths, 
 - `questions`
 - `summary`
 
-The orchestrator writes facts and decisions to context.md; you never write context.md.
+Your facts and decisions go to every later agent, so report only what they need. You never write context.md.
 
 ## Standards
 
