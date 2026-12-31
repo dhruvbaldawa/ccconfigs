@@ -2,7 +2,7 @@
 
 When the user wants to explore alternative interfaces for a chosen deepening candidate, use this parallel sub-agent pattern. Based on "Design It Twice" (Ousterhout) — your first idea is unlikely to be the best.
 
-Uses the vocabulary in [SKILL.md](../SKILL.md) — **module**, **interface**, **seam**, **adapter**, **leverage**.
+Uses the vocabulary in [vocabulary.md](vocabulary.md) — **module**, **interface**, **seam**, **adapter**, **leverage**.
 
 ## Process
 
@@ -27,7 +27,7 @@ Prompt each sub-agent with a separate technical brief (file paths, coupling deta
 - Agent 3: "Optimise for the most common caller — make the default case trivial."
 - Agent 4 (if applicable): "Design around ports & adapters for cross-seam dependencies."
 
-Include both the [SKILL.md](../SKILL.md) vocabulary and the project's own domain vocabulary in the brief — whatever the codebase, `CLAUDE.md`, or a glossary already calls these things — so each sub-agent names things consistently with both the architecture language and the domain language.
+Include both the [vocabulary.md](vocabulary.md) vocabulary and the project's own domain vocabulary in the brief — whatever the codebase, `CLAUDE.md`, or a glossary already calls these things — so each sub-agent names things consistently with both the architecture language and the domain language.
 
 Each sub-agent outputs:
 
