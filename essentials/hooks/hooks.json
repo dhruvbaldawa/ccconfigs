@@ -1,5 +1,5 @@
 {
-  "description": "Gives a session its conveyor ledger back after a compaction or a resume",
+  "description": "Gives a session its open items and conveyor runs back after a compaction or a resume",
   "hooks": {
     "SessionStart": [
       {
@@ -7,7 +7,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.conveyor/ledger.md\"; if [ -f \"$f\" ]; then echo \"This project's ledger ($f), as it is now. It is newer than any summary of the conversation:\"; echo; cat \"$f\"; fi"
+            "command": "command -v bun >/dev/null || exit 0; bun \"$CLAUDE_PLUGIN_ROOT/skills/conveyor/scripts/ledger.ts\" hook",
+            "timeout": 20
           }
         ]
       }

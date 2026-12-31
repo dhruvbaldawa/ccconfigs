@@ -24,7 +24,7 @@ Not sure which it is → it is the user's. If running something can settle a que
 
 ## Seed
 
-1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, the `essentials:principles` skill, and `.conveyor/ledger.md` and `.conveyor/causes.md` if they exist. A cause listed there that this milestone could repeat becomes an expectation.
+1. **Read** the milestone in PLAN.md, the Goals in the project's `DESIGN.md`, the `essentials:principles` skill, and `.conveyor/causes.md` if it exists. Run `bun <skill-dir>/scripts/ledger.ts`: it shows your open items, and what other sessions have open or running here. A cause listed there that this milestone could repeat becomes an expectation.
 2. **Write `plan.md`**, one page in your own words, so that a misreading shows before anything is built:
    - what will be true for the people who use it, and what is out of scope;
    - the direction it is a step towards;
@@ -46,9 +46,10 @@ Not sure which it is → it is the user's. If running something can settle a que
    - A pre-commit hook runs the `Check:` command: `test -x "$(git rev-parse --git-path hooks/pre-commit)"` and read it. If not, stop and offer to install one.
    - Every command the slices need is allowed in `.claude/settings.json`. Otherwise list the missing ones and ask the user once. A permission prompt nobody sees stalls the run for hours.
    - The skills that default subagents invoke by name are installed: simplify, and security-audit when a slice is a risk.
+   - You and the agents can write to the main checkout's `.conveyor/` without a permission prompt, also from another worktree.
    - Push access works: `git push --dry-run` to the integration target.
    - Record the integration target: branch, push destination, PR or direct.
-6. **Workspace**: `.conveyor/<milestone>/`, with `.conveyor/` in `.git/info/exclude`. You write four files, and `scripts/conveyor.ts` makes the rest (see Files):
+6. **Workspace**: `.conveyor/<milestone>/` in the main checkout, the first line of `git worktree list`, also when you work in another worktree. So every worktree sees the same one, and it outlives them. `.conveyor/` is in `.git/info/exclude`. One session owns a workspace. You write four files, and `scripts/conveyor.ts` makes the rest (see Files):
    - `plan.md`, `context.md` and `rulings.md`;
    - `settings.json`; `reference/workflow-skeleton.md` defines every field. A slice's `planExcerpt` says what it is for and its known limits.
 7. **Go**: show `plan.md` and wait for the user's go. Nothing launches while an open question blocks a slice.
@@ -72,23 +73,21 @@ What happened in the run is in its `journal.jsonl`. Don't keep a log of it: ask 
 
 ## The ledger
 
-`.conveyor/ledger.md` holds what must outlive this conversation and belongs to no single run. A long session is compacted many times, and a summary loses things. After a compaction or a resume a hook gives you the ledger; in a new session, read it. Then run `status` for the milestone it names, and read that milestone's `rulings.md`. Trust these over the summary.
+A long session is compacted many times, and a summary loses things. The ledger holds what you still owe that no run's files hold. After a compaction or a resume a hook shows you your ledger and your runs. Trust them over the summary, then run `status` for a run that is going on, and read its `rulings.md`.
+
+`bun <skill-dir>/scripts/ledger.ts` prints its path, `<main checkout>/.conveyor/ledgers/<your session id>.md`, from any worktree. It is a list of open items, one line each:
 
 ```text
-## Now
-M6 is running: .conveyor/m6
-
-## Decisions
-- D4 · user · 2026-05-12 · Every release goes out on a Tuesday. Support is staffed then.
-
-## Follow-ups
 - F12 · waits for: the user · Which of the two names do we keep?
 - F13 · waits for: M6 merged · Open the page to everyone. From M6-R7.
+- F14 · waits for: PR 51 · Put in DESIGN.md: every release goes out on a Tuesday, since support is staffed then.
 ```
 
-- **Decisions**: those that hold beyond one milestone, or were made outside a run. A decision about the current milestone is a ruling. Once it is in the project's own documents, delete it here.
-- **Follow-ups**: everything promised, postponed or asked for and not done, with what it waits for. At Finish, the clean-up list becomes one line that points to the report. Delete a line when it is done. Only the user drops one that isn't.
-- Write it down when it comes up, before you go on, since a compaction gives no warning. Keep only what is still true, so that it stays about a page.
+- **Open items only.** Write down what is promised, postponed or asked for and not done, when it comes up: a compaction gives no warning. Delete the line when it is done. Only the user drops one that isn't.
+- **A decision is an item only until it is written where it belongs**: a ruling for the current milestone, the project's own documents for the rest. There other sessions find it too.
+- **Don't note which run is active.** The script reads that from the runs' files, with the last activity. A run that is not finished and has been silent for long has probably stopped: `status` it, don't assume.
+- **One session, one ledger.** Never write to another session's. To take over from a session, first have the user confirm that it has ended. Then move its lines to yours, and give `status` your own transcript dir once you resume its run. `/clear` and a fork give you a new session id, so the same goes for them.
+- At Finish, the clean-up list becomes one line that points to the report. The hook shows only the newest items of a long ledger, and tells you to clean it up.
 
 ## Launch
 
@@ -195,10 +194,10 @@ Write a ruling, usually one that `Answers` the call that should hear it, then `p
 
 ## Finish
 
-1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id> · <check, once it has one>`. That file is kept across milestones. For a cause seen twice, use the first that fits: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
+1. **Turn repeated causes into checks.** For each finding that blocked, write its cause, not its symptom, in `.conveyor/causes.md` as `<cause> · <milestone>:<finding id>`. That file is kept across milestones and shared by all sessions: append a line with `>>`, and edit it only to delete. Delete a cause when its check is merged, or when three milestones went by without it. For a cause seen twice, use the first that fits: a design that makes it impossible, a type or lint rule, a test, a script in CI, a written instruction, a person's review.
    - Prove the check: put the original mistake back and see it caught.
    - Propose it to the user as its own change, outside the milestone's commits.
-2. **Move lasting rulings** and ledger decisions to the project's `DESIGN.md`, as a proposed change, and bring the ledger up to date.
+2. **Move lasting rulings** and the decisions in your ledger to the project's `DESIGN.md`, as a proposed change, and delete what is done from your ledger.
 3. **Report**, outcome first, in complete sentences. `conveyor.ts report` drafts everything below except CI status and what was not verified:
    - slices with their commit SHAs, and each expectation with its proof;
    - your rulings, listed apart from the user's;
